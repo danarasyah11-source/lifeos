@@ -317,7 +317,11 @@
               </div>
             </div>
             <div class="flex items-center gap-2">
-              <span class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">Spread 1%</span>
+              <label for="fxSpreadInput" class="flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                <span>Spread</span>
+                <input id="fxSpreadInput" type="number" min="0" max="50" step="0.1" value="1" aria-label="Persentase spread" class="w-12 bg-slate-950/60 border border-amber-400/30 rounded-md px-1.5 py-0.5 text-center text-[11px] font-bold text-amber-200 tabular-nums focus:outline-none focus:border-amber-400" />
+                <span>%</span>
+              </label>
               <button type="button" id="fxRefreshBtn" onclick="fetchLiveFxRates(true)" class="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 text-xs font-medium flex items-center gap-1.5 transition">
                 <i data-lucide="refresh-cw" class="w-3.5 h-3.5" id="fxRefreshIcon"></i> Segarkan
               </button>
@@ -334,10 +338,10 @@
               <input id="fxCalcAmount" type="number" min="0" step="any" value="1" placeholder="1" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-sm text-white tabular-nums focus:outline-none focus:border-violet-500" />
             </div>
             <div class="lg:col-span-3">
-              <label for="fxCalcMode" class="block text-[11px] text-slate-400 mb-1">Jenis Konversi (Spread 1%)</label>
+              <label for="fxCalcMode" id="fxCalcModeLabel" class="block text-[11px] text-slate-400 mb-1">Jenis Konversi</label>
               <select id="fxCalcMode" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-sm text-white focus:outline-none focus:border-violet-500">
-                <option value="sell">Terima / Jual ke IDR (-1%)</option>
-                <option value="buy">Bayar / Beli dari IDR (+1%)</option>
+                <option value="sell" id="fxModeSellOpt">Terima / Jual ke IDR (-1%)</option>
+                <option value="buy" id="fxModeBuyOpt">Bayar / Beli dari IDR (+1%)</option>
               </select>
             </div>
             <div class="lg:col-span-4">
@@ -353,7 +357,7 @@
 
           <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-400 border-t border-white/5">
             <span id="fxCalcMidInfo" class="tabular-nums">Kurs global: -</span>
-            <span id="fxCalcSpreadInfo" class="tabular-nums">Selisih spread 1%: -</span>
+            <span id="fxCalcSpreadInfo" class="tabular-nums">Selisih spread: -</span>
           </div>
         </div>
 
@@ -821,9 +825,13 @@
               <i data-lucide="refresh-cw" class="w-3 h-3"></i> Refresh kurs
             </button>
           </div>
-          <div class="flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
+          <div class="flex items-center justify-between gap-2 text-[11px] text-slate-400 tabular-nums">
             <span id="txFxMidText">Kurs global: -</span>
-            <span id="txFxSpreadText" class="text-amber-300">Spread 1%: -</span>
+            <label for="txSpreadInput" class="flex items-center gap-1 text-amber-300 shrink-0">
+              <span id="txFxSpreadDir">Spread -</span>
+              <input id="txSpreadInput" type="number" min="0" max="50" step="0.1" value="1" aria-label="Persentase spread transaksi" class="w-11 bg-slate-950/60 border border-amber-400/30 rounded px-1 py-0.5 text-center text-[11px] font-bold text-amber-200 tabular-nums focus:outline-none focus:border-amber-400" />
+              <span>%</span>
+            </label>
           </div>
           <div class="flex items-center justify-between pt-1.5 border-t border-white/10">
             <span class="text-slate-300">Masuk ke catatan (IDR):</span>
@@ -1351,10 +1359,37 @@
       return 'Rp ' + Math.round(n).toLocaleString('id-ID');
     }
 
-    // ===== LIVE GLOBAL FX ENGINE (SPREAD 1%) =====
+    // ===== LIVE GLOBAL FX ENGINE (EDITABLE SPREAD) =====
     const FX_CACHE_KEY = 'lifeos_fx_rates_v1';
-    const FX_SPREAD_RATE = 0.01; // 1% spread per conversion
+    const FX_SPREAD_KEY = 'lifeos_fx_spread_v1';
+    const FX_DEFAULT_SPREAD_PCT = 1; // Default 1%, editable by user
     const FX_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+
+    function normalizeSpreadPct(val) {
+      const n = Number(val);
+      if (!Number.isFinite(n) || n < 0) return FX_DEFAULT_SPREAD_PCT;
+      return Math.min(50, Math.round(n * 100) / 100);
+    }
+
+    function getFxSpreadPct() {
+      try {
+        const raw = localStorage.getItem(FX_SPREAD_KEY);
+        if (raw !== null && raw !== '') return normalizeSpreadPct(raw);
+      } catch (e) {}
+      return FX_DEFAULT_SPREAD_PCT;
+    }
+
+    function setFxSpreadPct(val) {
+      const pct = normalizeSpreadPct(val);
+      try {
+        localStorage.setItem(FX_SPREAD_KEY, String(pct));
+      } catch (e) {}
+      return pct;
+    }
+
+    function formatSpreadLabel(pct) {
+      return Number(pct).toLocaleString('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+    }
     const FX_CURRENCIES = [
       { code: 'IDR', name: 'Rupiah Indonesia', symbol: 'Rp' },
       { code: 'USD', name: 'US Dollar', symbol: '$' },
@@ -1435,8 +1470,8 @@
       return FX_CURRENCIES.find(c => c.code === code) || { code, name: code, symbol: code };
     }
 
-    // direction: 'sell' (terima/pemasukan/tabungan -> kurs -1%), 'buy' (bayar/pengeluaran -> kurs +1%)
-    function convertToIDR(amount, currencyCode, direction = 'sell') {
+    // direction: 'sell' (terima/pemasukan/tabungan -> kurs -spread%), 'buy' (bayar/pengeluaran -> kurs +spread%)
+    function convertToIDR(amount, currencyCode, direction = 'sell', customSpreadPct = null) {
       const rawAmt = Number(amount) || 0;
       if (!currencyCode || currencyCode === 'IDR') {
         return {
@@ -1451,9 +1486,10 @@
         };
       }
       const midRate = Number(fxState.ratesIdr[currencyCode]) || FX_FALLBACK_IDR_PER_UNIT[currencyCode] || 1;
+      const absSpreadPct = customSpreadPct !== null ? normalizeSpreadPct(customSpreadPct) : getFxSpreadPct();
       const spreadSign = direction === 'buy' ? 1 : -1;
-      const spreadPct = spreadSign * (FX_SPREAD_RATE * 100);
-      const effectiveRate = midRate * (1 + spreadSign * FX_SPREAD_RATE);
+      const spreadPct = spreadSign * absSpreadPct;
+      const effectiveRate = midRate * (1 + (spreadPct / 100));
       const midIDR = rawAmt * midRate;
       const netIDR = Math.round(rawAmt * effectiveRate);
       const spreadIDR = Math.round(Math.abs(netIDR - midIDR));
@@ -1499,22 +1535,37 @@
       }
     }
 
+    function updateFxSpreadOptionLabels(absPct) {
+      const lbl = formatSpreadLabel(absPct);
+      const sellOpt = document.getElementById('fxModeSellOpt');
+      const buyOpt = document.getElementById('fxModeBuyOpt');
+      if (sellOpt) sellOpt.textContent = `Terima / Jual ke IDR (-${lbl}%)`;
+      if (buyOpt) buyOpt.textContent = `Bayar / Beli dari IDR (+${lbl}%)`;
+    }
+
     function updateFxCalcUI() {
       const curEl = document.getElementById('fxCalcCurrency');
       const amtEl = document.getElementById('fxCalcAmount');
       const modeEl = document.getElementById('fxCalcMode');
+      const spreadEl = document.getElementById('fxSpreadInput');
       if (!curEl || !amtEl || !modeEl) return;
+      const absSpreadPct = spreadEl && spreadEl.value !== ''
+        ? normalizeSpreadPct(spreadEl.value)
+        : getFxSpreadPct();
+      updateFxSpreadOptionLabels(absSpreadPct);
+
       const code = curEl.value || 'USD';
       const amt = Number(amtEl.value) || 0;
       const mode = modeEl.value || 'sell';
-      const conv = convertToIDR(amt, code, mode);
-      const signLabel = conv.spreadPct > 0 ? '+1%' : '-1%';
+      const conv = convertToIDR(amt, code, mode, absSpreadPct);
+      const lbl = formatSpreadLabel(absSpreadPct);
+      const signLabel = conv.spreadPct > 0 ? `+${lbl}%` : conv.spreadPct < 0 ? `-${lbl}%` : '0%';
       const resEl = document.getElementById('fxCalcResult');
       const midEl = document.getElementById('fxCalcMidInfo');
       const sprEl = document.getElementById('fxCalcSpreadInfo');
       if (resEl) resEl.textContent = formatIDR(conv.netIDR);
       if (midEl) midEl.textContent = `Kurs global: 1 ${code} = ${formatFxUnit(conv.midRate)}  •  Eff (${signLabel}): ${formatFxUnit(conv.effectiveRate)}`;
-      if (sprEl) sprEl.textContent = `Selisih spread 1%: ${conv.spreadPct > 0 ? '+' : '-'}${formatIDR(conv.spreadIDR)} (${amt || 0} ${code})`;
+      if (sprEl) sprEl.textContent = `Selisih spread ${lbl}%: ${conv.spreadPct > 0 ? '+' : conv.spreadPct < 0 ? '-' : ''}${formatIDR(conv.spreadIDR)} (${amt || 0} ${code})`;
     }
 
     function updateTxFxPreview() {
@@ -1522,9 +1573,9 @@
       const amtEl = document.getElementById('txAmount');
       const lblEl = document.getElementById('txAmountLabel');
       const boxEl = document.getElementById('txFxPreview');
+      const sprInputEl = document.getElementById('txSpreadInput');
       if (!curEl || !amtEl || !lblEl || !boxEl) return;
       const code = curEl.value || 'IDR';
-      const meta = getFxMeta(code);
       if (code === 'IDR') {
         lblEl.textContent = 'Nominal (Rp)';
         amtEl.placeholder = '50000';
@@ -1537,13 +1588,15 @@
 
       const direction = selectedTxType === 'expense' ? 'buy' : 'sell';
       const rawAmt = Number(amtEl.value) || 0;
-      const conv = convertToIDR(rawAmt, code, direction);
-      const dirText = direction === 'buy' ? '+1% bayar' : '-1% terima';
+      const absSpreadPct = sprInputEl && sprInputEl.value !== ''
+        ? normalizeSpreadPct(sprInputEl.value)
+        : getFxSpreadPct();
+      const conv = convertToIDR(rawAmt, code, direction, absSpreadPct);
       const midEl = document.getElementById('txFxMidText');
-      const sprEl = document.getElementById('txFxSpreadText');
+      const dirEl = document.getElementById('txFxSpreadDir');
       const resEl = document.getElementById('txFxResultText');
       if (midEl) midEl.textContent = `1 ${code} = ${formatFxUnit(conv.midRate)} → eff. ${formatFxUnit(conv.effectiveRate)}`;
-      if (sprEl) sprEl.textContent = `Spread ${dirText} (${meta.symbol}${rawAmt || 0})`;
+      if (dirEl) dirEl.textContent = direction === 'buy' ? 'Spread +' : 'Spread -';
       if (resEl) resEl.textContent = formatIDR(conv.netIDR);
     }
 
@@ -1551,10 +1604,13 @@
       const cur = document.getElementById('fxCalcCurrency')?.value || 'USD';
       const amt = Number(document.getElementById('fxCalcAmount')?.value) || 1;
       const mode = document.getElementById('fxCalcMode')?.value || 'sell';
+      const spr = document.getElementById('fxSpreadInput')?.value;
       openTxModal();
       setTxTypeUI(mode === 'buy' ? 'expense' : 'income');
       document.getElementById('txCurrency').value = cur;
       document.getElementById('txAmount').value = amt;
+      const txSprEl = document.getElementById('txSpreadInput');
+      if (txSprEl) txSprEl.value = spr !== '' ? normalizeSpreadPct(spr) : getFxSpreadPct();
       updateTxFxPreview();
     }
 
@@ -2157,12 +2213,18 @@
     function openTxModal(id = '') {
       populateCurrencySelects();
       document.getElementById('txId').value = id;
+      const txSprEl = document.getElementById('txSpreadInput');
       if (id) {
         const tx = state.transactions.find(x => x.id === id);
         if (!tx) return;
         document.getElementById('modalTxTitle').textContent = 'Edit Transaksi';
         const cur = tx.originalCurrency || 'IDR';
         document.getElementById('txCurrency').value = cur;
+        if (txSprEl) {
+          txSprEl.value = (cur !== 'IDR' && tx.fxSpreadPct !== undefined)
+            ? normalizeSpreadPct(Math.abs(tx.fxSpreadPct))
+            : getFxSpreadPct();
+        }
         setTxTypeUI(tx.type);
         document.getElementById('txDate').value = tx.date;
         document.getElementById('txAmount').value = (cur !== 'IDR' && tx.originalAmount) ? tx.originalAmount : tx.amount;
@@ -2171,6 +2233,7 @@
       } else {
         document.getElementById('modalTxTitle').textContent = 'Tambah Transaksi';
         document.getElementById('txCurrency').value = 'IDR';
+        if (txSprEl) txSprEl.value = getFxSpreadPct();
         setTxTypeUI('income');
         document.getElementById('txDate').value = todayISO();
         document.getElementById('txAmount').value = '';
@@ -2921,13 +2984,29 @@
       });
 
       // FX converter & transaction currency listeners
+      const fxSpreadEl = document.getElementById('fxSpreadInput');
+      if (fxSpreadEl) {
+        const syncSpread = () => {
+          const val = fxSpreadEl.value;
+          if (val !== '') setFxSpreadPct(val);
+          updateFxCalcUI();
+          updateTxFxPreview();
+        };
+        fxSpreadEl.addEventListener('input', syncSpread);
+        fxSpreadEl.addEventListener('change', () => {
+          const pct = setFxSpreadPct(fxSpreadEl.value);
+          fxSpreadEl.value = pct;
+          updateFxCalcUI();
+          updateTxFxPreview();
+        });
+      }
       ['fxCalcCurrency', 'fxCalcAmount', 'fxCalcMode'].forEach(id => {
         const el = document.getElementById(id);
         if (!el) return;
         el.addEventListener('input', updateFxCalcUI);
         el.addEventListener('change', updateFxCalcUI);
       });
-      ['txCurrency', 'txAmount'].forEach(id => {
+      ['txCurrency', 'txAmount', 'txSpreadInput'].forEach(id => {
         const el = document.getElementById(id);
         if (!el) return;
         el.addEventListener('input', updateTxFxPreview);
@@ -2941,7 +3020,9 @@
         const currency = document.getElementById('txCurrency').value || 'IDR';
         const rawAmount = Number(document.getElementById('txAmount').value) || 0;
         const direction = selectedTxType === 'expense' ? 'buy' : 'sell';
-        const conv = convertToIDR(rawAmount, currency, direction);
+        const txSprVal = document.getElementById('txSpreadInput')?.value;
+        const customSpread = txSprVal !== '' && txSprVal !== undefined ? normalizeSpreadPct(txSprVal) : getFxSpreadPct();
+        const conv = convertToIDR(rawAmount, currency, direction, customSpread);
         const item = {
           id: id || createId('tx'),
           type: selectedTxType,
@@ -3144,6 +3225,11 @@
     window.addEventListener('DOMContentLoaded', () => {
       populateCurrencySelects();
       loadFxCache();
+      const savedSpread = getFxSpreadPct();
+      const fxSprEl = document.getElementById('fxSpreadInput');
+      const txSprEl = document.getElementById('txSpreadInput');
+      if (fxSprEl) fxSprEl.value = savedSpread;
+      if (txSprEl) txSprEl.value = savedSpread;
       bindEvents();
       setMoodUI(4);
       updateTimerDisplay();
