@@ -1,0 +1,41 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private LifeOS user profile owned by a single Firebase Auth user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID (immutable)" },
+        "displayName": { "type": "string", "description": "Display name (max 100 chars)" },
+        "photoURL": { "type": "string", "description": "Optional avatar URL (max 2048 chars)" },
+        "fxSpreadPct": { "type": "number", "description": "Preferred global FX spread percent (0..50)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp (immutable)" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Isolated LifeOS dashboard state snapshot stored per user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Owner Firebase Auth UID (immutable)" },
+        "schemaVersion": { "type": "number", "description": "Workspace schema version (1)" },
+        "dataJson": { "type": "string", "description": "Serialized LifeOS state JSON (max 800,000 chars)" },
+        "fxSpreadPct": { "type": "number", "description": "Synced global FX spread percent (0..50)" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
+      },
+      "required": ["uid", "schemaVersion", "dataJson", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private profile document accessible only by the matching Firebase Auth UID."
+    },
+    "/users/{userId}/workspaces/main": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Private LifeOS dashboard snapshot synced in real time only for the owning UID."
+    }
+  }
+}

@@ -100,10 +100,16 @@
         </div>
       </div>
     </div>
-    <button id="quickAddMobileBtn" class="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold flex items-center gap-1.5 transition">
-      <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-      <span>Catat</span>
-    </button>
+    <div class="flex items-center gap-2">
+      <button id="mobileAuthBtn" onclick="handleAuthButtonClick()" class="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition" title="Akun Cloud">
+        <i data-lucide="user-circle" class="w-3.5 h-3.5 text-violet-300"></i>
+        <span id="mobileAuthLabel">Masuk</span>
+      </button>
+      <button id="quickAddMobileBtn" class="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold flex items-center gap-1.5 transition">
+        <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+        <span>Catat</span>
+      </button>
+    </div>
   </header>
 
   <!-- Mobile Drawer Overlay -->
@@ -130,12 +136,28 @@
         </div>
 
         <!-- User Mini Profile -->
-        <div class="mb-5 p-3 rounded-2xl bg-white/[0.03] border border-white/10 flex items-center gap-3">
-          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white font-bold text-sm shrink-0" id="sidebarAvatar">R</div>
-          <div class="min-w-0">
+        <div class="mb-3 p-3 rounded-2xl bg-white/[0.03] border border-white/10 flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white font-bold text-sm shrink-0 overflow-hidden" id="sidebarAvatar">R</div>
+          <div class="min-w-0 flex-1">
             <p class="text-sm font-semibold text-white truncate" id="sidebarUserName">Rasyah</p>
             <p class="text-[11px] text-slate-400 truncate" id="sidebarUserMotto">Konsisten tiap hari</p>
           </div>
+        </div>
+
+        <!-- Cloud Account / Sync Status -->
+        <div id="cloudAccountCard" class="mb-5 p-2.5 rounded-2xl bg-violet-500/5 border border-violet-500/20 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span id="cloudSyncBadge" class="text-[10px] font-semibold text-slate-400 flex items-center gap-1.5">
+              <span class="w-1.5 h-1.5 rounded-full bg-slate-500 inline-block"></span>
+              Mode Lokal
+            </span>
+            <button id="cloudLogoutBtn" onclick="cloudSignOut()" class="hidden text-[10px] font-semibold text-rose-300 hover:text-rose-200 transition">Keluar</button>
+          </div>
+          <p id="cloudUserEmail" class="hidden text-[10px] text-slate-400 truncate"></p>
+          <button id="cloudLoginBtn" onclick="openAuthModal()" class="w-full py-1.5 rounded-xl bg-violet-600/20 hover:bg-violet-600/30 border border-violet-500/30 text-violet-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition">
+            <i data-lucide="log-in" class="w-3.5 h-3.5"></i>
+            <span>Daftar / Masuk Cloud</span>
+          </button>
         </div>
 
         <!-- Navigation -->
@@ -1142,6 +1164,58 @@
         <button id="confirmOkBtn" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition">Ya, Lanjutkan</button>
       </div>
     </div>
+
+    <!-- Modal: Cloud Auth (Daftar / Masuk Google) -->
+    <div id="modalAuth" class="modal-box hidden glass-card rounded-2xl w-full max-w-sm p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-white">Akun Cloud LifeOS</h3>
+        <button onclick="closeModals()" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-400"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="space-y-3">
+        <div class="p-3 rounded-xl bg-violet-500/10 border border-violet-500/25 text-xs text-slate-200 leading-relaxed">
+          Setiap anggota keluarga yang masuk/daftar dengan akun Google otomatis mendapat <strong>ruang data cloud pribadi yang terpisah</strong> &amp; tersinkron di semua HP — tanpa mengusik progres siapa pun.
+        </div>
+        <button type="button" id="googleSignInBtn" onclick="cloudSignInWithGoogle()" class="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 text-sm font-bold flex items-center justify-center gap-2.5 transition">
+          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/>
+            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/>
+            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/>
+          </svg>
+          <span>Daftar / Masuk dengan Google</span>
+        </button>
+        <p id="authErrorText" class="hidden text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl p-2.5 leading-relaxed"></p>
+        <a id="authStandaloneLink" href="https://life.btcm.my.id" target="_blank" rel="noopener noreferrer" class="hidden w-full py-2 px-3 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 text-xs font-semibold text-center block transition">
+          Buka di Browser untuk Masuk →
+        </a>
+        <p class="text-[11px] text-slate-400 text-center">Progres lokal di perangkat ini tidak akan dihapus saat kamu masuk atau keluar.</p>
+      </div>
+    </div>
+
+    <!-- Modal: First-Time Cloud Workspace Choice -->
+    <div id="modalCloudChoice" class="modal-box hidden glass-card rounded-2xl w-full max-w-md p-5 space-y-4">
+      <div class="flex items-start gap-3">
+        <div class="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+          <i data-lucide="cloud" class="w-5 h-5 text-emerald-400"></i>
+        </div>
+        <div>
+          <h3 class="text-base font-bold text-white">Ruang Cloud Baru Siap!</h3>
+          <p class="text-xs text-slate-300 mt-1 leading-relaxed">
+            Akun <strong id="cloudChoiceName" class="text-white">baru</strong> belum punya data di cloud, tetapi perangkat ini memiliki progres lokal. Mau diapakan?
+          </p>
+        </div>
+      </div>
+      <div class="space-y-2.5">
+        <button type="button" onclick="resolveCloudChoice('import')" class="w-full p-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-left transition">
+          <p class="text-xs font-bold">Impor Progres Lokal ke Akun Ini</p>
+          <p class="text-[11px] text-violet-100/80 mt-0.5">Cocok untuk pemilik data lama agar semua catatan langsung tersinkron ke cloud.</p>
+        </button>
+        <button type="button" onclick="resolveCloudChoice('fresh')" class="w-full p-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-left transition">
+          <p class="text-xs font-bold text-white">Mulai dari Kosong (Data Pribadi Baru)</p>
+          <p class="text-[11px] text-slate-400 mt-0.5">Cocok untuk anggota keluarga. Progres lokal lama tetap aman dan tidak tersentuh.</p>
+        </button>
+      </div>
+    </div>
   </div>
 
   <!-- Toast Container -->
@@ -1379,6 +1453,10 @@
     }
 
     function saveState() {
+      if (window.__lifeosCloud && window.__lifeosCloud.isSignedIn()) {
+        window.__lifeosCloud.save(state);
+        return;
+      }
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       } catch (e) {
@@ -1416,6 +1494,9 @@
       try {
         localStorage.setItem(FX_SPREAD_KEY, String(pct));
       } catch (e) {}
+      if (window.__lifeosCloud && window.__lifeosCloud.isSignedIn()) {
+        window.__lifeosCloud.save(state);
+      }
       return pct;
     }
 
@@ -1887,7 +1968,13 @@
     function renderAll() {
       const name = state.profile.name || 'Rasyah';
       document.getElementById('sidebarUserName').textContent = name;
-      document.getElementById('sidebarAvatar').textContent = name.charAt(0).toUpperCase();
+      const avatarEl = document.getElementById('sidebarAvatar');
+      const cloudPhoto = window.__lifeosCloud && window.__lifeosCloud.getPhotoURL && window.__lifeosCloud.getPhotoURL();
+      if (cloudPhoto && cloudPhoto.startsWith('https://')) {
+        avatarEl.innerHTML = `<img src="${escapeHtml(cloudPhoto)}" alt="${escapeHtml(name)}" class="w-full h-full object-cover" referrerpolicy="no-referrer" />`;
+      } else {
+        avatarEl.textContent = name.charAt(0).toUpperCase();
+      }
       document.getElementById('sidebarUserMotto').textContent = state.profile.motto || 'Konsisten tiap hari';
       document.getElementById('greetingName').textContent = name;
 
@@ -3357,6 +3444,432 @@
       updateFxCalcUI();
       renderAll();
       fetchLiveFxRates(false);
+    });
+  </script>
+
+  <!-- Firebase Cloud Auth & Per-User Firestore Sync (lifeos-db) -->
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signOut,
+      onAuthStateChanged
+    } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
+    import {
+      getFirestore,
+      doc,
+      getDoc,
+      setDoc,
+      onSnapshot,
+      serverTimestamp
+    } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
+
+    const firebaseConfig = {
+      apiKey: 'AIzaSyDrcT62qAglsSrJhVNURVpmWzjxBaO0c1Y',
+      appId: '1:682299508956:web:42e99184f687e9462a8c19',
+      authDomain: 'vivid-magpie-w4flp.firebaseapp.com',
+      messagingSenderId: '682299508956',
+      projectId: 'vivid-magpie-w4flp',
+      projectNumber: '682299508956',
+      storageBucket: 'vivid-magpie-w4flp.firebasestorage.app',
+      version: '2',
+      firestoreDatabaseId: 'lifeos-db'
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+
+    let currentUser = null;
+    let workspaceUnsub = null;
+    let saveTimer = null;
+    let applyingRemote = false;
+    let pendingChoiceResolve = null;
+
+    function handleFirestoreError(error, operationType, path) {
+      const u = auth.currentUser;
+      const errInfo = {
+        error: error instanceof Error ? error.message : String(error),
+        operationType,
+        path,
+        authInfo: {
+          userId: u ? u.uid : null,
+          email: u ? u.email : null,
+          emailVerified: u ? u.emailVerified : null,
+          isAnonymous: u ? u.isAnonymous : null,
+          tenantId: u ? u.tenantId : null,
+          providerInfo: u && u.providerData
+            ? u.providerData.map(p => ({ providerId: p.providerId, email: p.email }))
+            : []
+        }
+      };
+      console.error('Firestore Error: ', JSON.stringify(errInfo));
+      return errInfo;
+    }
+
+    function setSyncBadge(mode, text) {
+      const badge = document.getElementById('cloudSyncBadge');
+      if (!badge) return;
+      const dotColor = mode === 'synced' ? 'bg-emerald-400'
+        : mode === 'saving' ? 'bg-amber-400 animate-pulse'
+        : mode === 'error' ? 'bg-rose-400'
+        : 'bg-slate-500';
+      const txtColor = mode === 'synced' ? 'text-emerald-300'
+        : mode === 'saving' ? 'text-amber-300'
+        : mode === 'error' ? 'text-rose-300'
+        : 'text-slate-400';
+      badge.className = `text-[10px] font-semibold flex items-center gap-1.5 ${txtColor}`;
+      badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${dotColor} inline-block"></span>${escapeHtml(text)}`;
+    }
+
+    function updateAuthUI(user) {
+      const loginBtn = document.getElementById('cloudLoginBtn');
+      const logoutBtn = document.getElementById('cloudLogoutBtn');
+      const emailEl = document.getElementById('cloudUserEmail');
+      const mobileLbl = document.getElementById('mobileAuthLabel');
+
+      if (user) {
+        if (loginBtn) loginBtn.classList.add('hidden');
+        if (logoutBtn) logoutBtn.classList.remove('hidden');
+        if (emailEl) {
+          emailEl.textContent = user.email || user.displayName || 'Akun Google';
+          emailEl.classList.remove('hidden');
+        }
+        if (mobileLbl) mobileLbl.textContent = (user.displayName || 'Akun').split(' ')[0].slice(0, 10);
+      } else {
+        if (loginBtn) loginBtn.classList.remove('hidden');
+        if (logoutBtn) logoutBtn.classList.add('hidden');
+        if (emailEl) {
+          emailEl.textContent = '';
+          emailEl.classList.add('hidden');
+        }
+        if (mobileLbl) mobileLbl.textContent = 'Masuk';
+        setSyncBadge('local', 'Mode Lokal');
+      }
+    }
+
+    function safePhotoURL(url) {
+      if (typeof url !== 'string') return '';
+      if (url.startsWith('https://') && url.length <= 2048) return url;
+      return '';
+    }
+
+    function safeDisplayName(user) {
+      const raw = (user && user.displayName) || (state && state.profile && state.profile.name) || 'Pengguna';
+      return String(raw).trim().slice(0, 100) || 'Pengguna';
+    }
+
+    function hasMeaningfulLocalData() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return false;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return false;
+        const count =
+          (Array.isArray(parsed.transactions) ? parsed.transactions.length : 0) +
+          (Array.isArray(parsed.assets) ? parsed.assets.length : 0) +
+          (Array.isArray(parsed.tasks) ? parsed.tasks.length : 0) +
+          (Array.isArray(parsed.habits) ? parsed.habits.length : 0) +
+          (Array.isArray(parsed.projects) ? parsed.projects.length : 0) +
+          (Array.isArray(parsed.goals) ? parsed.goals.length : 0) +
+          (Array.isArray(parsed.journal) ? parsed.journal.length : 0);
+        return count > 0;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function loadLocalRawSnapshot() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            return Object.assign(getEmptyData(), parsed);
+          }
+        }
+      } catch (e) {}
+      return getEmptyData();
+    }
+
+    async function ensureUserProfileDoc(user) {
+      const userPath = `users/${user.uid}`;
+      const userRef = doc(db, 'users', user.uid);
+      const spreadPct = getFxSpreadPct();
+      try {
+        const snap = await getDoc(userRef);
+        if (!snap.exists()) {
+          await setDoc(userRef, {
+            uid: user.uid,
+            displayName: safeDisplayName(user),
+            photoURL: safePhotoURL(user.photoURL),
+            fxSpreadPct: spreadPct,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          });
+        } else {
+          await setDoc(userRef, {
+            displayName: safeDisplayName(user),
+            photoURL: safePhotoURL(user.photoURL),
+            fxSpreadPct: spreadPct,
+            updatedAt: serverTimestamp()
+          }, { merge: true });
+        }
+      } catch (err) {
+        handleFirestoreError(err, 'write', userPath);
+      }
+    }
+
+    async function writeWorkspaceNow(user, targetState) {
+      const wsPath = `users/${user.uid}/workspaces/main`;
+      const wsRef = doc(db, 'users', user.uid, 'workspaces', 'main');
+      const dataJson = JSON.stringify(targetState);
+      if (dataJson.length > 790000) {
+        setSyncBadge('error', 'Data terlalu besar');
+        showToast('Ukuran data melebihi batas cloud (800 KB). Silakan backup & rapikan.', 'error');
+        return;
+      }
+      setSyncBadge('saving', 'Menyimpan...');
+      try {
+        localStorage.setItem(`lifeos_cloud_cache_${user.uid}`, dataJson);
+      } catch (e) {}
+      try {
+        await setDoc(wsRef, {
+          uid: user.uid,
+          schemaVersion: 1,
+          dataJson,
+          fxSpreadPct: getFxSpreadPct(),
+          updatedAt: serverTimestamp()
+        });
+        setSyncBadge('synced', 'Tersinkron Cloud');
+      } catch (err) {
+        handleFirestoreError(err, 'write', wsPath);
+        setSyncBadge('error', 'Gagal Sinkron');
+        showToast('Gagal menyimpan ke cloud. Cek koneksi internet.', 'error');
+      }
+    }
+
+    function scheduleCloudSave(targetState) {
+      if (!currentUser || applyingRemote) return;
+      const user = currentUser;
+      try {
+        localStorage.setItem(`lifeos_cloud_cache_${user.uid}`, JSON.stringify(targetState));
+      } catch (e) {}
+      setSyncBadge('saving', 'Menyimpan...');
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        if (currentUser && currentUser.uid === user.uid) {
+          writeWorkspaceNow(user, targetState);
+        }
+      }, 450);
+    }
+
+    function applyCloudState(nextState, spreadPct) {
+      applyingRemote = true;
+      state = Object.assign(getEmptyData(), nextState);
+      if (typeof spreadPct === 'number' && Number.isFinite(spreadPct)) {
+        const pct = normalizeSpreadPct(spreadPct);
+        try { localStorage.setItem(FX_SPREAD_KEY, String(pct)); } catch (e) {}
+        const fxSprEl = document.getElementById('fxSpreadInput');
+        const txSprEl = document.getElementById('txSpreadInput');
+        const assetSprEl = document.getElementById('assetSpreadInput');
+        if (fxSprEl) fxSprEl.value = pct;
+        if (txSprEl) txSprEl.value = pct;
+        if (assetSprEl) assetSprEl.value = pct;
+        updateFxCalcUI();
+        updateTxFxPreview();
+        updateAssetFxPreview();
+      }
+      renderAll();
+      applyingRemote = false;
+    }
+
+    function promptCloudChoice(user) {
+      return new Promise(resolve => {
+        pendingChoiceResolve = resolve;
+        const nameEl = document.getElementById('cloudChoiceName');
+        if (nameEl) nameEl.textContent = user.displayName || user.email || 'baru';
+        openModal('modalCloudChoice');
+      });
+    }
+
+    function subscribeWorkspace(user) {
+      if (workspaceUnsub) {
+        workspaceUnsub();
+        workspaceUnsub = null;
+      }
+      const wsPath = `users/${user.uid}/workspaces/main`;
+      const wsRef = doc(db, 'users', user.uid, 'workspaces', 'main');
+      workspaceUnsub = onSnapshot(
+        wsRef,
+        snap => {
+          if (!snap.exists()) return;
+          if (snap.metadata.hasPendingWrites) return;
+          const data = snap.data();
+          if (data && typeof data.dataJson === 'string') {
+            try {
+              const parsed = JSON.parse(data.dataJson);
+              applyCloudState(parsed, data.fxSpreadPct);
+              try { localStorage.setItem(`lifeos_cloud_cache_${user.uid}`, data.dataJson); } catch (e) {}
+              setSyncBadge('synced', 'Tersinkron Cloud');
+            } catch (e) {}
+          }
+        },
+        err => {
+          handleFirestoreError(err, 'get', wsPath);
+          setSyncBadge('error', 'Gagal Sinkron');
+        }
+      );
+    }
+
+    window.resolveCloudChoice = async function (mode) {
+      closeModals();
+      const resolve = pendingChoiceResolve;
+      pendingChoiceResolve = null;
+      if (resolve) resolve(mode);
+    };
+
+    window.openAuthModal = function () {
+      const errEl = document.getElementById('authErrorText');
+      const linkEl = document.getElementById('authStandaloneLink');
+      if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+      if (linkEl) {
+        if (window.self !== window.top) linkEl.classList.remove('hidden');
+        else linkEl.classList.add('hidden');
+      }
+      openModal('modalAuth');
+    };
+
+    window.handleAuthButtonClick = function () {
+      if (currentUser) {
+        openConfirm(
+          'Keluar dari Akun Cloud?',
+          `Kamu sedang masuk sebagai ${currentUser.email || currentUser.displayName}. Data cloud tetap tersimpan aman dan perangkat kembali ke mode lokal.`,
+          () => window.cloudSignOut()
+        );
+      } else {
+        window.openAuthModal();
+      }
+    };
+
+    window.cloudSignInWithGoogle = async function () {
+      const errEl = document.getElementById('authErrorText');
+      const linkEl = document.getElementById('authStandaloneLink');
+      const btn = document.getElementById('googleSignInBtn');
+      if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+
+      // Normalize 127.0.0.1 -> localhost for Firebase Auth redirect allowlist
+      const standaloneUrl = new URL(window.location.href);
+      if (standaloneUrl.hostname === '127.0.0.1') {
+        standaloneUrl.hostname = 'localhost';
+        window.location.replace(standaloneUrl.toString());
+        return;
+      }
+
+      if (btn) btn.disabled = true;
+      try {
+        await signInWithPopup(auth, provider);
+        closeModals();
+      } catch (err) {
+        const code = err && err.code ? String(err.code) : '';
+        if (errEl) {
+          errEl.textContent = code === 'auth/popup-blocked'
+            ? 'Popup diblokir browser. Klik tombol di bawah untuk membuka langsung di browser.'
+            : code === 'auth/popup-closed-by-user'
+              ? 'Login dibatalkan.'
+              : code === 'auth/unauthorized-domain'
+                ? 'Domain belum diotorisasi. Tunggu ±1 menit lalu coba lagi atau buka di https://life.btcm.my.id.'
+                : `Gagal masuk: ${err.message || code}`;
+          errEl.classList.remove('hidden');
+        }
+        if (linkEl && ['auth/popup-blocked', 'auth/popup-closed-by-user', 'auth/cancelled-popup-request', 'auth/unauthorized-domain'].includes(code)) {
+          linkEl.href = standaloneUrl.toString();
+          linkEl.classList.remove('hidden');
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    };
+
+    window.cloudSignOut = async function () {
+      clearTimeout(saveTimer);
+      if (workspaceUnsub) {
+        workspaceUnsub();
+        workspaceUnsub = null;
+      }
+      try {
+        await signOut(auth);
+        showToast('Berhasil keluar dari akun cloud');
+      } catch (err) {
+        showToast('Gagal keluar akun', 'error');
+      }
+    };
+
+    window.__lifeosCloud = {
+      isSignedIn: () => Boolean(currentUser),
+      getPhotoURL: () => (currentUser && safePhotoURL(currentUser.photoURL)) || '',
+      save: scheduleCloudSave
+    };
+
+    onAuthStateChanged(auth, async user => {
+      clearTimeout(saveTimer);
+      if (workspaceUnsub) {
+        workspaceUnsub();
+        workspaceUnsub = null;
+      }
+      currentUser = user || null;
+      updateAuthUI(currentUser);
+
+      if (!user) {
+        state = loadState();
+        renderAll();
+        return;
+      }
+
+      setSyncBadge('saving', 'Memuat Cloud...');
+      try {
+        await ensureUserProfileDoc(user);
+        const wsRef = doc(db, 'users', user.uid, 'workspaces', 'main');
+        const snap = await getDoc(wsRef);
+
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data && typeof data.dataJson === 'string') {
+            applyCloudState(JSON.parse(data.dataJson), data.fxSpreadPct);
+            setSyncBadge('synced', 'Tersinkron Cloud');
+          }
+        } else {
+          let initialState;
+          if (hasMeaningfulLocalData()) {
+            const choice = await promptCloudChoice(user);
+            if (choice === 'import') {
+              initialState = loadLocalRawSnapshot();
+              if (!initialState.profile.name && user.displayName) {
+                initialState.profile.name = user.displayName;
+              }
+            } else {
+              initialState = getEmptyData();
+              initialState.profile.name = user.displayName || 'Pengguna';
+            }
+          } else {
+            initialState = getEmptyData();
+            initialState.profile.name = user.displayName || 'Pengguna';
+          }
+          applyCloudState(initialState, getFxSpreadPct());
+          await writeWorkspaceNow(user, initialState);
+          showToast(`Selamat datang, ${initialState.profile.name}! Ruang cloud aktif.`);
+        }
+
+        subscribeWorkspace(user);
+      } catch (err) {
+        const info = handleFirestoreError(err, 'get', `users/${user.uid}/workspaces/main`);
+        setSyncBadge('error', 'Error Cloud');
+        showToast('Gagal terhubung ke cloud: ' + info.error, 'error');
+      }
     });
   </script>
 </body>
