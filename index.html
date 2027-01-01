@@ -304,6 +304,59 @@
         <!-- Finance Summary Cards -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" id="financeSummaryCards"></div>
 
+        <!-- Live FX Converter (Spread 1%) -->
+        <div class="glass-card rounded-2xl p-4 sm:p-5 space-y-3 border border-violet-500/20">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+              <div class="w-8 h-8 rounded-xl bg-violet-500/15 border border-violet-500/30 flex items-center justify-center text-violet-300 shrink-0">
+                <i data-lucide="arrow-left-right" class="w-4 h-4"></i>
+              </div>
+              <div>
+                <h3 class="text-sm font-bold text-white leading-tight">Konverter Kurs Global Live → IDR</h3>
+                <p id="fxStatusText" class="text-[11px] text-slate-400">Memuat kurs global live...</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">Spread 1%</span>
+              <button type="button" id="fxRefreshBtn" onclick="fetchLiveFxRates(true)" class="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 text-xs font-medium flex items-center gap-1.5 transition">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5" id="fxRefreshIcon"></i> Segarkan
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+            <div class="lg:col-span-3">
+              <label for="fxCalcCurrency" class="block text-[11px] text-slate-400 mb-1">Mata Uang Asal</label>
+              <select id="fxCalcCurrency" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-sm text-white focus:outline-none focus:border-violet-500"></select>
+            </div>
+            <div class="lg:col-span-2">
+              <label for="fxCalcAmount" class="block text-[11px] text-slate-400 mb-1">Jumlah</label>
+              <input id="fxCalcAmount" type="number" min="0" step="any" value="1" placeholder="1" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-sm text-white tabular-nums focus:outline-none focus:border-violet-500" />
+            </div>
+            <div class="lg:col-span-3">
+              <label for="fxCalcMode" class="block text-[11px] text-slate-400 mb-1">Jenis Konversi (Spread 1%)</label>
+              <select id="fxCalcMode" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-sm text-white focus:outline-none focus:border-violet-500">
+                <option value="sell">Terima / Jual ke IDR (-1%)</option>
+                <option value="buy">Bayar / Beli dari IDR (+1%)</option>
+              </select>
+            </div>
+            <div class="lg:col-span-4">
+              <div class="px-3.5 py-2 rounded-xl bg-violet-500/10 border border-violet-500/25 flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <p class="text-[10px] uppercase tracking-wider text-violet-300 font-semibold">Estimasi IDR (Net)</p>
+                  <p id="fxCalcResult" class="text-base font-extrabold text-white tabular-nums truncate">Rp -</p>
+                </div>
+                <button type="button" onclick="useFxCalcInTx()" class="shrink-0 px-2.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-semibold transition">Catat</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-400 border-t border-white/5">
+            <span id="fxCalcMidInfo" class="tabular-nums">Kurs global: -</span>
+            <span id="fxCalcSpreadInfo" class="tabular-nums">Selisih spread 1%: -</span>
+          </div>
+        </div>
+
         <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">
           <!-- Transaction Table -->
           <div class="glass-card rounded-2xl p-5 xl:col-span-2 space-y-4">
@@ -749,12 +802,32 @@
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs text-slate-400 mb-1">Tanggal</label>
+            <label for="txDate" class="block text-xs text-slate-400 mb-1">Tanggal</label>
             <input id="txDate" type="date" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-sm text-white focus:outline-none focus:border-violet-500" />
           </div>
           <div>
-            <label class="block text-xs text-slate-400 mb-1">Nominal (Rp)</label>
-            <input id="txAmount" type="number" min="1" required placeholder="50000" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-sm text-white focus:outline-none focus:border-violet-500" />
+            <label for="txCurrency" class="block text-xs text-slate-400 mb-1">Mata Uang</label>
+            <select id="txCurrency" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-sm text-white focus:outline-none focus:border-violet-500"></select>
+          </div>
+        </div>
+        <div>
+          <label id="txAmountLabel" for="txAmount" class="block text-xs text-slate-400 mb-1">Nominal (Rp)</label>
+          <input id="txAmount" type="number" min="0.01" step="any" required placeholder="50000" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-sm text-white tabular-nums focus:outline-none focus:border-violet-500" />
+        </div>
+        <div id="txFxPreview" class="hidden rounded-xl bg-violet-500/10 border border-violet-500/25 p-3 space-y-1.5 text-xs">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-slate-300 font-medium">Konversi Otomatis ke IDR</span>
+            <button type="button" onclick="fetchLiveFxRates(true)" class="text-[11px] text-violet-300 hover:text-violet-200 flex items-center gap-1 font-medium">
+              <i data-lucide="refresh-cw" class="w-3 h-3"></i> Refresh kurs
+            </button>
+          </div>
+          <div class="flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
+            <span id="txFxMidText">Kurs global: -</span>
+            <span id="txFxSpreadText" class="text-amber-300">Spread 1%: -</span>
+          </div>
+          <div class="flex items-center justify-between pt-1.5 border-t border-white/10">
+            <span class="text-slate-300">Masuk ke catatan (IDR):</span>
+            <span id="txFxResultText" class="text-sm font-extrabold text-emerald-300 tabular-nums">Rp 0</span>
           </div>
         </div>
         <div>
@@ -1278,6 +1351,275 @@
       return 'Rp ' + Math.round(n).toLocaleString('id-ID');
     }
 
+    // ===== LIVE GLOBAL FX ENGINE (SPREAD 1%) =====
+    const FX_CACHE_KEY = 'lifeos_fx_rates_v1';
+    const FX_SPREAD_RATE = 0.01; // 1% spread per conversion
+    const FX_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
+    const FX_CURRENCIES = [
+      { code: 'IDR', name: 'Rupiah Indonesia', symbol: 'Rp' },
+      { code: 'USD', name: 'US Dollar', symbol: '$' },
+      { code: 'SGD', name: 'Singapore Dollar', symbol: 'S$' },
+      { code: 'MYR', name: 'Malaysian Ringgit', symbol: 'RM' },
+      { code: 'EUR', name: 'Euro', symbol: '€' },
+      { code: 'GBP', name: 'British Pound', symbol: '£' },
+      { code: 'JPY', name: 'Japanese Yen', symbol: '¥' },
+      { code: 'AUD', name: 'Australian Dollar', symbol: 'A$' },
+      { code: 'CNY', name: 'Chinese Yuan', symbol: '¥' },
+      { code: 'HKD', name: 'Hong Kong Dollar', symbol: 'HK$' },
+      { code: 'KRW', name: 'South Korean Won', symbol: '₩' },
+      { code: 'THB', name: 'Thai Baht', symbol: '฿' },
+      { code: 'PHP', name: 'Philippine Peso', symbol: '₱' },
+      { code: 'TWD', name: 'Taiwan Dollar', symbol: 'NT$' }
+    ];
+    // Fallback snapshot if user is offline and has never fetched rates before
+    const FX_FALLBACK_IDR_PER_UNIT = {
+      IDR: 1,
+      USD: 18496.74,
+      SGD: 14193.11,
+      MYR: 4425.40,
+      EUR: 19554.96,
+      GBP: 23481.16,
+      JPY: 113.66,
+      AUD: 11984.89,
+      CNY: 2770.51,
+      HKD: 2358.43,
+      KRW: 13.91,
+      THB: 542.90,
+      PHP: 287.55,
+      TWD: 557.65
+    };
+
+    let fxState = {
+      ratesIdr: Object.assign({}, FX_FALLBACK_IDR_PER_UNIT),
+      source: 'offline', // 'live' | 'cache' | 'offline'
+      provider: '',
+      updatedAt: null
+    };
+    let fxFetching = false;
+
+    function loadFxCache() {
+      try {
+        const raw = localStorage.getItem(FX_CACHE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.ratesIdr && parsed.ratesIdr.USD) {
+          fxState = {
+            ratesIdr: Object.assign({}, FX_FALLBACK_IDR_PER_UNIT, parsed.ratesIdr),
+            source: 'cache',
+            provider: parsed.provider || 'Cache',
+            updatedAt: parsed.updatedAt || null
+          };
+          return parsed;
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    function saveFxCache() {
+      try {
+        localStorage.setItem(FX_CACHE_KEY, JSON.stringify({
+          ratesIdr: fxState.ratesIdr,
+          provider: fxState.provider,
+          updatedAt: fxState.updatedAt
+        }));
+      } catch (e) {}
+    }
+
+    function formatFxUnit(num) {
+      const n = Number(num) || 0;
+      const digits = n >= 1000 ? 0 : n >= 100 ? 1 : 2;
+      return 'Rp ' + n.toLocaleString('id-ID', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    }
+
+    function getFxMeta(code) {
+      return FX_CURRENCIES.find(c => c.code === code) || { code, name: code, symbol: code };
+    }
+
+    // direction: 'sell' (terima/pemasukan/tabungan -> kurs -1%), 'buy' (bayar/pengeluaran -> kurs +1%)
+    function convertToIDR(amount, currencyCode, direction = 'sell') {
+      const rawAmt = Number(amount) || 0;
+      if (!currencyCode || currencyCode === 'IDR') {
+        return {
+          currency: 'IDR',
+          originalAmount: rawAmt,
+          midRate: 1,
+          spreadPct: 0,
+          effectiveRate: 1,
+          midIDR: rawAmt,
+          spreadIDR: 0,
+          netIDR: Math.round(rawAmt)
+        };
+      }
+      const midRate = Number(fxState.ratesIdr[currencyCode]) || FX_FALLBACK_IDR_PER_UNIT[currencyCode] || 1;
+      const spreadSign = direction === 'buy' ? 1 : -1;
+      const spreadPct = spreadSign * (FX_SPREAD_RATE * 100);
+      const effectiveRate = midRate * (1 + spreadSign * FX_SPREAD_RATE);
+      const midIDR = rawAmt * midRate;
+      const netIDR = Math.round(rawAmt * effectiveRate);
+      const spreadIDR = Math.round(Math.abs(netIDR - midIDR));
+      return {
+        currency: currencyCode,
+        originalAmount: rawAmt,
+        midRate,
+        spreadPct,
+        effectiveRate,
+        midIDR: Math.round(midIDR),
+        spreadIDR,
+        netIDR
+      };
+    }
+
+    function populateCurrencySelects() {
+      const txSel = document.getElementById('txCurrency');
+      const calcSel = document.getElementById('fxCalcCurrency');
+      if (txSel && !txSel.options.length) {
+        txSel.innerHTML = FX_CURRENCIES.map(c =>
+          `<option value="${c.code}">${c.code} — ${c.name}</option>`
+        ).join('');
+      }
+      if (calcSel && !calcSel.options.length) {
+        calcSel.innerHTML = FX_CURRENCIES.filter(c => c.code !== 'IDR').map(c =>
+          `<option value="${c.code}" ${c.code === 'USD' ? 'selected' : ''}>${c.code} — ${c.name}</option>`
+        ).join('');
+      }
+    }
+
+    function updateFxStatusUI() {
+      const el = document.getElementById('fxStatusText');
+      if (!el) return;
+      const timeStr = fxState.updatedAt
+        ? new Date(fxState.updatedAt).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+        : '-';
+      if (fxState.source === 'live') {
+        el.innerHTML = `<span class="text-emerald-400 font-medium">● Live Global</span> • ${escapeHtml(fxState.provider)} • Diperbarui ${timeStr}`;
+      } else if (fxState.source === 'cache') {
+        el.innerHTML = `<span class="text-sky-400 font-medium">● Tersimpan</span> • ${escapeHtml(fxState.provider)} • ${timeStr}`;
+      } else {
+        el.innerHTML = `<span class="text-amber-400 font-medium">● Offline (estimasi)</span> • Klik Segarkan saat online`;
+      }
+    }
+
+    function updateFxCalcUI() {
+      const curEl = document.getElementById('fxCalcCurrency');
+      const amtEl = document.getElementById('fxCalcAmount');
+      const modeEl = document.getElementById('fxCalcMode');
+      if (!curEl || !amtEl || !modeEl) return;
+      const code = curEl.value || 'USD';
+      const amt = Number(amtEl.value) || 0;
+      const mode = modeEl.value || 'sell';
+      const conv = convertToIDR(amt, code, mode);
+      const signLabel = conv.spreadPct > 0 ? '+1%' : '-1%';
+      const resEl = document.getElementById('fxCalcResult');
+      const midEl = document.getElementById('fxCalcMidInfo');
+      const sprEl = document.getElementById('fxCalcSpreadInfo');
+      if (resEl) resEl.textContent = formatIDR(conv.netIDR);
+      if (midEl) midEl.textContent = `Kurs global: 1 ${code} = ${formatFxUnit(conv.midRate)}  •  Eff (${signLabel}): ${formatFxUnit(conv.effectiveRate)}`;
+      if (sprEl) sprEl.textContent = `Selisih spread 1%: ${conv.spreadPct > 0 ? '+' : '-'}${formatIDR(conv.spreadIDR)} (${amt || 0} ${code})`;
+    }
+
+    function updateTxFxPreview() {
+      const curEl = document.getElementById('txCurrency');
+      const amtEl = document.getElementById('txAmount');
+      const lblEl = document.getElementById('txAmountLabel');
+      const boxEl = document.getElementById('txFxPreview');
+      if (!curEl || !amtEl || !lblEl || !boxEl) return;
+      const code = curEl.value || 'IDR';
+      const meta = getFxMeta(code);
+      if (code === 'IDR') {
+        lblEl.textContent = 'Nominal (Rp)';
+        amtEl.placeholder = '50000';
+        boxEl.classList.add('hidden');
+        return;
+      }
+      lblEl.textContent = `Nominal (${code})`;
+      amtEl.placeholder = '10';
+      boxEl.classList.remove('hidden');
+
+      const direction = selectedTxType === 'expense' ? 'buy' : 'sell';
+      const rawAmt = Number(amtEl.value) || 0;
+      const conv = convertToIDR(rawAmt, code, direction);
+      const dirText = direction === 'buy' ? '+1% bayar' : '-1% terima';
+      const midEl = document.getElementById('txFxMidText');
+      const sprEl = document.getElementById('txFxSpreadText');
+      const resEl = document.getElementById('txFxResultText');
+      if (midEl) midEl.textContent = `1 ${code} = ${formatFxUnit(conv.midRate)} → eff. ${formatFxUnit(conv.effectiveRate)}`;
+      if (sprEl) sprEl.textContent = `Spread ${dirText} (${meta.symbol}${rawAmt || 0})`;
+      if (resEl) resEl.textContent = formatIDR(conv.netIDR);
+    }
+
+    function useFxCalcInTx() {
+      const cur = document.getElementById('fxCalcCurrency')?.value || 'USD';
+      const amt = Number(document.getElementById('fxCalcAmount')?.value) || 1;
+      const mode = document.getElementById('fxCalcMode')?.value || 'sell';
+      openTxModal();
+      setTxTypeUI(mode === 'buy' ? 'expense' : 'income');
+      document.getElementById('txCurrency').value = cur;
+      document.getElementById('txAmount').value = amt;
+      updateTxFxPreview();
+    }
+
+    async function fetchLiveFxRates(force = false) {
+      if (fxFetching) return;
+      const cached = fxState.updatedAt ? fxState : loadFxCache();
+      if (!force && cached && cached.updatedAt && (Date.now() - cached.updatedAt < FX_CACHE_TTL_MS)) {
+        updateFxStatusUI();
+        updateFxCalcUI();
+        updateTxFxPreview();
+        return;
+      }
+      fxFetching = true;
+      const icon = document.getElementById('fxRefreshIcon');
+      if (icon) icon.classList.add('animate-spin');
+
+      const applyFromUsdBase = (usdRates, providerName) => {
+        const idrPerUsd = Number(usdRates && usdRates.IDR);
+        if (!idrPerUsd || idrPerUsd <= 0) return false;
+        const next = { IDR: 1, USD: idrPerUsd };
+        FX_CURRENCIES.forEach(c => {
+          if (c.code === 'IDR' || c.code === 'USD') return;
+          const perUsd = Number(usdRates[c.code]);
+          if (perUsd && perUsd > 0) next[c.code] = idrPerUsd / perUsd;
+        });
+        fxState = {
+          ratesIdr: Object.assign({}, FX_FALLBACK_IDR_PER_UNIT, next),
+          source: 'live',
+          provider: providerName,
+          updatedAt: Date.now()
+        };
+        saveFxCache();
+        return true;
+      };
+
+      let ok = false;
+      try {
+        const res = await fetch('https://open.er-api.com/v6/latest/USD', { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          ok = applyFromUsdBase(data.rates, 'ExchangeRate-API');
+        }
+      } catch (e) {}
+
+      if (!ok) {
+        try {
+          const res = await fetch('https://api.frankfurter.dev/v1/latest?base=USD', { cache: 'no-store' });
+          if (res.ok) {
+            const data = await res.json();
+            ok = applyFromUsdBase(data.rates, 'Frankfurter');
+          }
+        } catch (e) {}
+      }
+
+      fxFetching = false;
+      if (icon) icon.classList.remove('animate-spin');
+      updateFxStatusUI();
+      updateFxCalcUI();
+      updateTxFxPreview();
+      if (force) {
+        if (ok) showToast(`Kurs global diperbarui (1 USD = ${formatFxUnit(fxState.ratesIdr.USD)})`);
+        else showToast('Gagal memuat kurs live, memakai kurs tersimpan', 'info');
+      }
+    }
+
     function escapeHtml(str) {
       return String(str ?? '')
         .replace(/&/g, '&amp;')
@@ -1716,12 +2058,15 @@
           const cls = isInc ? 'text-emerald-400' : isSav ? 'text-indigo-400' : 'text-rose-400';
           const badge = isInc ? 'bg-emerald-500/15 text-emerald-300' : isSav ? 'bg-indigo-500/15 text-indigo-300' : 'bg-rose-500/15 text-rose-300';
           const sign = isInc ? '+' : isSav ? '' : '-';
+          const fxSub = (tx.originalCurrency && tx.originalCurrency !== 'IDR' && tx.originalAmount)
+            ? `<div class="text-[10px] font-normal text-slate-400 mt-0.5">${escapeHtml(tx.originalCurrency)} ${Number(tx.originalAmount).toLocaleString('id-ID', { maximumFractionDigits: 4 })} • ${tx.fxSpreadPct > 0 ? '+' : ''}${tx.fxSpreadPct ?? -1}%</div>`
+            : '';
           return `
             <tr class="hover:bg-white/[0.02] transition">
               <td class="py-3 px-2 text-xs text-slate-400 whitespace-nowrap">${formatLongDate(tx.date)}</td>
               <td class="py-3 px-2 text-xs text-slate-100 font-medium">${escapeHtml(tx.note)}</td>
               <td class="py-3 px-2"><span class="text-[11px] px-2 py-0.5 rounded-full ${badge}">${escapeHtml(tx.category)}</span></td>
-              <td class="py-3 px-2 text-right font-bold text-xs whitespace-nowrap tabular-nums ${cls}">${sign}${formatIDR(tx.amount)}</td>
+              <td class="py-3 px-2 text-right font-bold text-xs whitespace-nowrap tabular-nums ${cls}">${sign}${formatIDR(tx.amount)}${fxSub}</td>
               <td class="py-3 px-2 text-right whitespace-nowrap">
                 <button onclick="openTxModal('${tx.id}')" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white" title="Edit"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
                 <button onclick="deleteTx('${tx.id}')" class="p-1.5 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-400" title="Hapus"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
@@ -1806,26 +2151,32 @@
           btn.className += 'bg-white/5 border-white/10 text-slate-400 hover:bg-white/10';
         }
       });
+      updateTxFxPreview();
     }
 
     function openTxModal(id = '') {
+      populateCurrencySelects();
       document.getElementById('txId').value = id;
       if (id) {
         const tx = state.transactions.find(x => x.id === id);
         if (!tx) return;
         document.getElementById('modalTxTitle').textContent = 'Edit Transaksi';
+        const cur = tx.originalCurrency || 'IDR';
+        document.getElementById('txCurrency').value = cur;
         setTxTypeUI(tx.type);
         document.getElementById('txDate').value = tx.date;
-        document.getElementById('txAmount').value = tx.amount;
+        document.getElementById('txAmount').value = (cur !== 'IDR' && tx.originalAmount) ? tx.originalAmount : tx.amount;
         document.getElementById('txCategory').value = tx.category;
         document.getElementById('txNote').value = tx.note;
       } else {
         document.getElementById('modalTxTitle').textContent = 'Tambah Transaksi';
+        document.getElementById('txCurrency').value = 'IDR';
         setTxTypeUI('income');
         document.getElementById('txDate').value = todayISO();
         document.getElementById('txAmount').value = '';
         document.getElementById('txNote').value = '';
       }
+      updateTxFxPreview();
       openModal('modalTx');
     }
 
@@ -2456,14 +2807,18 @@
     }
 
     function exportTransactionsCSV() {
-      const rows = [['Tanggal', 'Tipe', 'Kategori', 'Nominal', 'Keterangan']];
+      const rows = [['Tanggal', 'Tipe', 'Kategori', 'Nominal (IDR)', 'Keterangan', 'Mata Uang Asal', 'Nominal Asal', 'Spread (%)', 'Kurs Efektif']];
       state.transactions.forEach(t => {
         rows.push([
           t.date || '',
           t.type || '',
           `"${String(t.category || '').replace(/"/g, '""')}"`,
           t.amount || 0,
-          `"${String(t.note || '').replace(/"/g, '""')}"`
+          `"${String(t.note || '').replace(/"/g, '""')}"`,
+          t.originalCurrency || 'IDR',
+          t.originalAmount || t.amount || 0,
+          t.fxSpreadPct ?? 0,
+          t.fxRateEffective ? Math.round(t.fxRateEffective * 100) / 100 : 1
         ]);
       });
       downloadFile(`keuangan-lifeos-${todayISO()}.csv`, rows.map(r => r.join(',')).join('\n'), 'text/csv;charset=utf-8');
@@ -2565,17 +2920,40 @@
         document.getElementById(id).addEventListener('change', renderJournal);
       });
 
+      // FX converter & transaction currency listeners
+      ['fxCalcCurrency', 'fxCalcAmount', 'fxCalcMode'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('input', updateFxCalcUI);
+        el.addEventListener('change', updateFxCalcUI);
+      });
+      ['txCurrency', 'txAmount'].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('input', updateTxFxPreview);
+        el.addEventListener('change', updateTxFxPreview);
+      });
+
       // Forms
       document.getElementById('txForm').addEventListener('submit', e => {
         e.preventDefault();
         const id = document.getElementById('txId').value;
+        const currency = document.getElementById('txCurrency').value || 'IDR';
+        const rawAmount = Number(document.getElementById('txAmount').value) || 0;
+        const direction = selectedTxType === 'expense' ? 'buy' : 'sell';
+        const conv = convertToIDR(rawAmount, currency, direction);
         const item = {
           id: id || createId('tx'),
           type: selectedTxType,
           date: document.getElementById('txDate').value,
-          amount: Number(document.getElementById('txAmount').value) || 0,
+          amount: conv.netIDR,
           category: document.getElementById('txCategory').value,
-          note: document.getElementById('txNote').value.trim()
+          note: document.getElementById('txNote').value.trim(),
+          originalCurrency: currency,
+          originalAmount: rawAmount,
+          fxRateMid: currency === 'IDR' ? 1 : conv.midRate,
+          fxSpreadPct: conv.spreadPct,
+          fxRateEffective: currency === 'IDR' ? 1 : conv.effectiveRate
         };
         if (id) {
           const idx = state.transactions.findIndex(x => x.id === id);
@@ -2587,7 +2965,11 @@
         saveState();
         closeModals();
         renderAll();
-        showToast(id ? 'Transaksi diperbarui' : 'Transaksi ditambahkan');
+        if (currency !== 'IDR') {
+          showToast(`${id ? 'Diperbarui' : 'Ditambahkan'}: ${currency} ${rawAmount} → ${formatIDR(conv.netIDR)} (spread ${conv.spreadPct > 0 ? '+' : ''}${conv.spreadPct}%)`);
+        } else {
+          showToast(id ? 'Transaksi diperbarui' : 'Transaksi ditambahkan');
+        }
       });
 
       document.getElementById('budgetForm').addEventListener('submit', e => {
@@ -2760,10 +3142,15 @@
 
     // Init
     window.addEventListener('DOMContentLoaded', () => {
+      populateCurrencySelects();
+      loadFxCache();
       bindEvents();
       setMoodUI(4);
       updateTimerDisplay();
+      updateFxStatusUI();
+      updateFxCalcUI();
       renderAll();
+      fetchLiveFxRates(false);
     });
   </script>
 </body>
