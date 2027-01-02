@@ -493,6 +493,135 @@ def _fetch_spot_state():
     }
 
 
+_HISTORY_CACHE = {"ts": 0.0, "data": None}
+_HISTORY_CACHE_LOCK = threading.Lock()
+HISTORY_CACHE_TTL_SEC = 15.0
+
+
+def compute_trade_stats(trades, source="unknown"):
+    rows = trades if isinstance(trades, list) else []
+    wins = 0
+    losses = 0
+    breakeven = 0
+    realized_net = 0.0
+    for t in rows:
+        try:
+            net = float(t.get("netPnl") or 0.0)
+        except (ValueError, TypeError):
+            net = 0.0
+        realized_net += net
+        if net > 0:
+            wins += 1
+        elif net < 0:
+            losses += 1
+        else:
+            breakeven += 1
+    total = len(rows)
+    win_rate = round((wins / total) * 100.0, 1) if total > 0 else 0.0
+    return {
+        "total_trades": total,
+        "wins": wins,
+        "losses": losses,
+        "breakeven": breakeven,
+        "win_rate": win_rate,
+        "realized_net_pnl": round(realized_net, 4),
+        "source": source,
+    }
+
+
+def _invalidate_history_cache():
+    with _HISTORY_CACHE_LOCK:
+        _HISTORY_CACHE["ts"] = 0.0
+
+
+def _fetch_futures_history_stats(force=False):
+    now = time.time()
+    with _HISTORY_CACHE_LOCK:
+        cached = _HISTORY_CACHE["data"]
+        if not force and cached is not None and (now - _HISTORY_CACHE["ts"]) < HISTORY_CACHE_TTL_SEC:
+            return cached
+
+    now_ms = int(now * 1000)
+    start_ms = now_ms - (29 * 86400 * 1000)
+    try:
+        data = bitget_request(
+            "GET",
+            "/api/v2/mix/position/history-position",
+            params={
+                "productType": "USDT-FUTURES",
+                "startTime": str(start_ms),
+                "endTime": str(now_ms),
+                "limit": "100",
+            },
+            auth=True,
+        )
+    except BitgetError as exc:
+        print(f"[PERINGATAN] Gagal mengambil history-position Bitget: {exc.message}")
+        return cached
+
+    raw_list = []
+    if isinstance(data, dict):
+        raw_list = data.get("list") or []
+    elif isinstance(data, list):
+        raw_list = data
+
+    parsed = []
+    for r in raw_list:
+        if not isinstance(r, dict):
+            continue
+        raw_symbol = str(r.get("symbol") or "").upper()
+        if not raw_symbol:
+            continue
+        hold_side = str(r.get("holdSide") or r.get("posSide") or "long").lower()
+        side = "BUY" if hold_side == "long" else "SELL"
+        try:
+            entry = float(r.get("openAvgPrice") or r.get("openPriceAvg") or 0)
+            exit_p = float(r.get("closeAvgPrice") or r.get("closePriceAvg") or 0)
+            gross_pnl = float(r.get("pnl") if r.get("pnl") is not None else (r.get("cumRealisedPnl") or 0))
+            if r.get("netProfit") is not None and str(r.get("netProfit")).strip() != "":
+                net_pnl = float(r.get("netProfit"))
+                total_costs = round(gross_pnl - net_pnl, 4)
+            else:
+                open_fee = abs(float(r.get("openFee") or r.get("openFeeTotal") or 0))
+                close_fee = abs(float(r.get("closeFee") or r.get("closeFeeTotal") or 0))
+                funding = float(r.get("totalFunding") or 0)
+                total_costs = round(open_fee + close_fee - funding, 4)
+                net_pnl = gross_pnl - total_costs
+        except (ValueError, TypeError):
+            continue
+        try:
+            ts_ms = int(float(r.get("uTime") or r.get("updatedTime") or r.get("cTime") or r.get("createdTime") or now_ms))
+        except (ValueError, TypeError):
+            ts_ms = now_ms
+        lt = time.localtime(ts_ms / 1000.0)
+        pos_id = str(r.get("positionId") or f"{raw_symbol}_{hold_side}_{ts_ms}")
+        parsed.append({
+            "id": f"bg_{pos_id}",
+            "symbol": _format_symbol_label(raw_symbol),
+            "rawSymbol": raw_symbol,
+            "side": side,
+            "entry": entry,
+            "exit": exit_p,
+            "grossPnl": round(gross_pnl, 4),
+            "totalCosts": round(total_costs, 4),
+            "netPnl": round(net_pnl, 4),
+            "time": time.strftime("%H:%M:%S", lt),
+            "date": time.strftime("%Y-%m-%d", lt),
+            "tsMs": ts_ms,
+            "source": "bitget",
+        })
+
+    parsed.sort(key=lambda x: x.get("tsMs", 0), reverse=True)
+    result = {
+        "trade_stats": compute_trade_stats(parsed, source="bitget_futures_history"),
+        "trade_history": parsed[:50],
+    }
+    with _HISTORY_CACHE_LOCK:
+        _HISTORY_CACHE["ts"] = now
+        _HISTORY_CACHE["data"] = result
+    return result
+
+
 def _place_futures_order(symbol, side, amount_usdt, leverage, action, hold_side_req, sl_pct=None, tp_pct=None):
     if action == "close":
         pos_data = _fetch_futures_state(symbol=symbol)
@@ -957,6 +1086,7 @@ class ServerBot:
         self._config = _default_bot_config()
         self._running = False
         self._spot_entries = {}
+        self._spot_closed_trades = []
         self._last_skip_reason = ""
         self._state = {
             "started_at": None,
@@ -1127,6 +1257,45 @@ class ServerBot:
             self._state["last_error"] = log_msg
         self._log("ERROR", log_msg)
 
+    def _record_spot_closed_trade(self, symbol, entry, exit_price, qty):
+        try:
+            entry_f = float(entry)
+            exit_f = float(exit_price)
+            qty_f = float(qty)
+        except (ValueError, TypeError):
+            return
+        if entry_f <= 0 or exit_f <= 0 or qty_f <= 0:
+            return
+        gross_pnl = (exit_f - entry_f) * qty_f
+        now_ms = int(time.time() * 1000)
+        lt = time.localtime(now_ms / 1000.0)
+        row = {
+            "id": f"sp_{now_ms}_{uuid.uuid4().hex[:6]}",
+            "symbol": _format_symbol_label(symbol),
+            "rawSymbol": symbol,
+            "side": "BUY",
+            "entry": entry_f,
+            "exit": exit_f,
+            "grossPnl": round(gross_pnl, 4),
+            "totalCosts": 0.0,
+            "netPnl": round(gross_pnl, 4),
+            "time": time.strftime("%H:%M:%S", lt),
+            "date": time.strftime("%Y-%m-%d", lt),
+            "tsMs": now_ms,
+            "estimated": True,
+            "source": "spot_bot",
+        }
+        with self._lock:
+            self._spot_closed_trades = [row] + self._spot_closed_trades[:99]
+
+    def get_spot_trade_stats(self):
+        with self._lock:
+            rows = list(self._spot_closed_trades)
+        return {
+            "trade_stats": compute_trade_stats(rows, source="spot_bot"),
+            "trade_history": rows[:50],
+        }
+
     def _check_spot_tpsl(self, positions, cfg):
         if cfg["market"] != "SPOT":
             return
@@ -1148,6 +1317,7 @@ class ServerBot:
                 self._log("WARN" if tag == "Stop Loss" else "BUY", f"[SPOT] {tag} terpicu ({pct:.2f}%) pada {sym}, menutup...")
                 try:
                     res = _place_spot_order(sym, "SELL", cfg["amount_usdt"], "close")
+                    self._record_spot_closed_trade(sym, entry, mark, pos.get("size") or (cfg["amount_usdt"] / max(entry, 0.000001)))
                     self._log("ORDER", res.get("message") or f"Tutup spot {sym} terkirim.")
                     with self._lock:
                         self._spot_entries.pop(sym, None)
@@ -1285,7 +1455,10 @@ class ServerBot:
                         self._spot_entries[symbol] = detail["price"]
                 else:
                     with self._lock:
-                        self._spot_entries.pop(symbol, None)
+                        entry_p = self._spot_entries.pop(symbol, None)
+                    if entry_p:
+                        qty_est = cfg["amount_usdt"] / max(detail["price"], 0.000001)
+                        self._record_spot_closed_trade(symbol, entry_p, detail["price"], qty_est)
             else:
                 res = _place_futures_order(
                     symbol,
@@ -1355,6 +1528,15 @@ class ServerBot:
 server_bot = ServerBot()
 
 
+def _get_market_history_bundle(market, force=False):
+    if market == "SPOT":
+        return server_bot.get_spot_trade_stats()
+    return _fetch_futures_history_stats(force=force) or {
+        "trade_stats": compute_trade_stats([], source="bitget_futures_history"),
+        "trade_history": [],
+    }
+
+
 @app.route("/api/status", methods=["GET", "OPTIONS"])
 @require_auth
 def api_status():
@@ -1385,6 +1567,7 @@ def api_balance():
     try:
         market = _normalize_market(request.args.get("market"))
         snap = _fetch_spot_state() if market == "SPOT" else _fetch_futures_state()
+        hist = _get_market_history_bundle(market, force=False)
         return jsonify({
             "ok": True,
             "exchange": "bitget",
@@ -1394,6 +1577,26 @@ def api_balance():
             "pos_mode": snap["pos_mode"],
             "positions": snap["positions"],
             "bot_running": server_bot.is_running(),
+            "trade_stats": hist["trade_stats"],
+            "trade_history": hist["trade_history"],
+        })
+    except BitgetError as exc:
+        return jsonify({"ok": False, "error": exc.message, "code": exc.code}), exc.status
+
+
+@app.route("/api/stats", methods=["GET", "OPTIONS"])
+@require_auth
+def api_stats():
+    try:
+        market = _normalize_market(request.args.get("market"))
+        force = str(request.args.get("refresh") or "").strip().lower() in ("1", "true", "yes")
+        hist = _get_market_history_bundle(market, force=force)
+        return jsonify({
+            "ok": True,
+            "exchange": "bitget",
+            "market": market,
+            "trade_stats": hist["trade_stats"],
+            "trade_history": hist["trade_history"],
         })
     except BitgetError as exc:
         return jsonify({"ok": False, "error": exc.message, "code": exc.code}), exc.status
@@ -1432,6 +1635,8 @@ def api_order():
                 sl_pct=sl_pct,
                 tp_pct=tp_pct,
             )
+            if action == "close":
+                _invalidate_history_cache()
         return jsonify(result)
     except BitgetError as exc:
         body = {"ok": False, "error": exc.message, "code": exc.code}

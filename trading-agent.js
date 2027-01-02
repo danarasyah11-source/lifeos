@@ -326,6 +326,8 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
   let serverBotState = null; // { ok, running, config, state, logs }
   let serverBotSupported = null; // true | false | null
   let serverBotBusy = false;
+  let liveTradeStats = null; // { total_trades, wins, losses, breakeven, win_rate, realized_net_pnl, source }
+  let liveTradeHistory = [];
   const closingPosIds = new Set();
 
   // Lifecycle & timers
@@ -405,7 +407,51 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
     return { closes, ema9, ema21, rsi14 };
   }
 
+  function computeTradeStats(historyList, sourceLabel) {
+    const rows = Array.isArray(historyList) ? historyList : [];
+    let wins = 0;
+    let losses = 0;
+    let breakeven = 0;
+    let realized = 0;
+    rows.forEach((t) => {
+      const net = Number(t && t.netPnl) || 0;
+      realized += net;
+      if (net > 0) wins++;
+      else if (net < 0) losses++;
+      else breakeven++;
+    });
+    const total = rows.length;
+    const winRate = total > 0 ? Math.round((wins / total) * 1000) / 10 : 0;
+    return {
+      total_trades: total,
+      wins,
+      losses,
+      breakeven,
+      win_rate: winRate,
+      realized_net_pnl: realized,
+      source: sourceLabel || 'paper',
+    };
+  }
+
+  function getActiveTradeHistory() {
+    if (execMode === 'LIVE') return liveTradeHistory;
+    return pState.tradeHistory;
+  }
+
+  function getActiveTradeStats() {
+    if (execMode === 'LIVE') {
+      if (liveTradeStats && typeof liveTradeStats === 'object') return liveTradeStats;
+      return computeTradeStats(liveTradeHistory, 'bitget_pending');
+    }
+    return computeTradeStats(pState.tradeHistory, 'paper');
+  }
+
   function getRealizedNetPnl() {
+    if (execMode === 'LIVE') {
+      return liveTradeStats && Number.isFinite(Number(liveTradeStats.realized_net_pnl))
+        ? Number(liveTradeStats.realized_net_pnl)
+        : 0;
+    }
     return pState.tradeHistory.reduce((acc, t) => acc + (Number(t.netPnl) || 0), 0);
   }
 
@@ -961,6 +1007,12 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
               priceMap[String(pos.rawSymbol).toUpperCase()] = Number(pos.markPrice);
             }
           });
+        }
+        if (data.trade_stats && typeof data.trade_stats === 'object') {
+          liveTradeStats = data.trade_stats;
+        }
+        if (Array.isArray(data.trade_history)) {
+          liveTradeHistory = data.trade_history.slice(0, 50);
         }
         updateNavLiveDot();
         if (isTabActive) {
@@ -1652,7 +1704,11 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
         const priceTxt = Number(st.last_price) > 0 ? `$${formatUsd(st.last_price, getPrecisionForPrice(st.last_price))}` : '—';
         const rsiTxt = Number.isFinite(Number(st.last_rsi14)) ? Number(st.last_rsi14).toFixed(1) : '—';
         const modeTag = serverBotState.dry_run ? ' • DRY RUN' : serverBotState.paper_trading ? ' • DEMO' : '';
-        meta.innerHTML = `${esc(cfg.symbol)} (${esc(cfg.timeframe)}, ${esc(cfg.market)}${esc(modeTag)}) • $${esc(cfg.amount_usdt)} ${esc(cfg.leverage)}x • SL ${esc(cfg.sl_pct)}% / TP ${esc(cfg.tp_pct)}% • Harga: <span class="text-cyan-300 tabular-nums">${esc(priceTxt)}</span> • Sinyal: <span class="font-semibold text-white">${esc(st.last_signal || 'HOLD')}</span> (RSI ${esc(rsiTxt)}) • Est. PnL Hari Ini: <span class="${pnlCls} font-semibold tabular-nums">${esc(formatSignedUsd(pnlVal))}</span>${st.last_tick_at ? ` • Tick ${esc(st.last_tick_at)}` : ''}`;
+        const stObj = getActiveTradeStats();
+        const wrLine = stObj.total_trades > 0
+          ? ` • Trade: <span class="text-white font-semibold tabular-nums">${esc(stObj.total_trades)}</span> (WR <span class="font-semibold tabular-nums">${esc(Number(stObj.win_rate).toFixed(1))}%</span> | <span class="text-emerald-300 font-semibold">${esc(stObj.wins)}W</span>/<span class="text-rose-300 font-semibold">${esc(stObj.losses)}L</span>)`
+          : '';
+        meta.innerHTML = `${esc(cfg.symbol)} (${esc(cfg.timeframe)}, ${esc(cfg.market)}${esc(modeTag)}) • $${esc(cfg.amount_usdt)} ${esc(cfg.leverage)}x • SL ${esc(cfg.sl_pct)}% / TP ${esc(cfg.tp_pct)}% • Harga: <span class="text-cyan-300 tabular-nums">${esc(priceTxt)}</span> • Sinyal: <span class="font-semibold text-white">${esc(st.last_signal || 'HOLD')}</span> (RSI ${esc(rsiTxt)}) • Est. PnL Hari Ini: <span class="${pnlCls} font-semibold tabular-nums">${esc(formatSignedUsd(pnlVal))}</span>${wrLine}${st.last_tick_at ? ` • Tick ${esc(st.last_tick_at)}` : ''}`;
       } else {
         meta.innerHTML = 'Berjalan mandiri di Python <code class="text-cyan-300">bridge_bitget.py</code> meski browser ditutup. Futures memakai preset TP/SL di server Bitget.';
       }
@@ -1776,8 +1832,20 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
     }
     if (elUnrIdr) elUnrIdr.textContent = formatIdrSignedApprox(unrealized);
 
+    const elRealLbl = document.getElementById('trKpiRealizedLabel');
     const elReal = document.getElementById('trKpiRealized');
     const elRealIdr = document.getElementById('trKpiRealizedIdr');
+    if (elRealLbl) {
+      if (execMode === 'LIVE' && liveTradeStats && liveTradeStats.source === 'bitget_futures_history') {
+        elRealLbl.textContent = 'Realized Net PnL (Bitget 30H)';
+      } else if (execMode === 'LIVE' && liveTradeStats && liveTradeStats.source === 'spot_bot') {
+        elRealLbl.textContent = 'Realized Net PnL (Spot Bot)';
+      } else if (execMode === 'LIVE') {
+        elRealLbl.textContent = 'Realized Net PnL (Bitget)';
+      } else {
+        elRealLbl.textContent = 'Realized Net PnL (Paper)';
+      }
+    }
     if (elReal) {
       elReal.className = realized >= 0
         ? 'text-lg sm:text-xl font-extrabold tabular-nums text-emerald-400'
@@ -1785,6 +1853,50 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
       elReal.textContent = formatSignedUsd(realized);
     }
     if (elRealIdr) elRealIdr.textContent = formatIdrSignedApprox(realized);
+
+    // Total Trade, Win Rate (WR), Win, Lose
+    const tStats = getActiveTradeStats();
+    const totalTrades = Number(tStats.total_trades) || 0;
+    const wins = Number(tStats.wins) || 0;
+    const losses = Number(tStats.losses) || 0;
+    const winRate = Number(tStats.win_rate) || 0;
+
+    const elSrc = document.getElementById('trStatSourceBadge');
+    if (elSrc) {
+      if (execMode === 'LIVE') {
+        if (tStats.source === 'bitget_futures_history') {
+          elSrc.className = 'text-[10px] px-2 py-0.5 rounded-full font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap';
+          elSrc.textContent = 'BITGET 30H';
+        } else if (tStats.source === 'spot_bot') {
+          elSrc.className = 'text-[10px] px-2 py-0.5 rounded-full font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 whitespace-nowrap';
+          elSrc.textContent = 'SPOT BOT';
+        } else {
+          elSrc.className = 'text-[10px] px-2 py-0.5 rounded-full font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30 whitespace-nowrap';
+          elSrc.textContent = 'UPDATE BRIDGE';
+        }
+      } else {
+        elSrc.className = 'text-[10px] px-2 py-0.5 rounded-full font-semibold bg-slate-500/15 text-slate-300 border border-white/10 whitespace-nowrap';
+        elSrc.textContent = 'PAPER';
+      }
+    }
+
+    const elTotal = document.getElementById('trStatTotalTrades');
+    const elWr = document.getElementById('trStatWinRate');
+    const elWins = document.getElementById('trStatWins');
+    const elLosses = document.getElementById('trStatLosses');
+    if (elTotal) elTotal.textContent = String(totalTrades);
+    if (elWr) {
+      elWr.textContent = `${winRate.toFixed(1)}%`;
+      if (totalTrades === 0) {
+        elWr.className = 'text-lg font-extrabold tabular-nums text-slate-200 mt-0.5';
+      } else if (winRate >= 50) {
+        elWr.className = 'text-lg font-extrabold tabular-nums text-emerald-400 mt-0.5';
+      } else {
+        elWr.className = 'text-lg font-extrabold tabular-nums text-rose-400 mt-0.5';
+      }
+    }
+    if (elWins) elWins.textContent = String(wins);
+    if (elLosses) elLosses.textContent = String(losses);
 
     const buyBtn = document.getElementById('trBuyBtn');
     const sellBtn = document.getElementById('trSellBtn');
@@ -1954,10 +2066,11 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
   function renderRightTabs() {
     const wrap = document.getElementById('trRightTabs');
     if (!wrap) return;
+    const histCount = getActiveTradeHistory().length;
     const tabs = [
       { id: 'positions', label: `Posisi (${pState.positions.length})` },
       { id: 'screener', label: 'Gainer/Loser' },
-      { id: 'history', label: `Riwayat (${pState.tradeHistory.length})` },
+      { id: 'history', label: `Riwayat (${histCount})` },
     ];
     wrap.innerHTML = tabs
       .map((t) => {
@@ -2076,26 +2189,32 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
     }
 
     // History tab
-    if (pState.tradeHistory.length === 0) {
+    const activeHistory = getActiveTradeHistory();
+    if (activeHistory.length === 0) {
       container.innerHTML =
         '<p class="text-xs text-slate-400 py-8 text-center">Belum ada trade tertutup.</p>';
       return;
     }
 
-    const rows = pState.tradeHistory
+    const rows = activeHistory
       .map((t) => {
         const net = Number(t.netPnl) || 0;
         const gross = Number(t.grossPnl) || 0;
         const costs = Number(t.totalCosts) || 0;
         const pnlCls = net >= 0 ? 'text-emerald-400 font-bold tabular-nums' : 'text-rose-400 font-bold tabular-nums';
         const sideCls = t.side === 'BUY' ? 'text-emerald-300' : 'text-rose-300';
+        const wlTag = net > 0
+          ? '<span class="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold">WIN</span>'
+          : net < 0
+          ? '<span class="text-[9px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30 font-bold">LOSE</span>'
+          : '<span class="text-[9px] px-1.5 py-0.5 rounded bg-slate-500/15 text-slate-300 border border-white/10 font-bold">BE</span>';
         return `<div class="bg-slate-950/70 border border-white/10 rounded-xl p-2.5 text-xs space-y-1">
           <div class="flex items-center justify-between gap-2 font-bold">
-            <span><span class="${sideCls}">${esc(t.side)}</span> ${esc(t.symbol)}</span>
+            <span class="flex items-center gap-1.5"><span class="${sideCls}">${esc(t.side)}</span> ${esc(t.symbol)} ${wlTag}</span>
             <span class="${pnlCls}">${formatSignedUsd(net)}</span>
           </div>
           <div class="text-[10px] text-slate-400 flex items-center justify-between gap-2 tabular-nums">
-            <span>Gross: ${formatSignedUsd(gross)} • Fee+Slip: -$${costs.toFixed(2)}</span>
+            <span>Gross: ${formatSignedUsd(gross)} • Cost: -$${costs.toFixed(2)}</span>
             <span>${esc(t.time || '')}</span>
           </div>
           <div class="flex justify-end pt-1">
@@ -2254,6 +2373,8 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
       bridgeCaps = null;
       serverBotState = null;
       serverBotSupported = null;
+      liveTradeStats = null;
+      liveTradeHistory = [];
       stopWalletTimer();
       const h = host();
       if (h && typeof h.getTradingState === 'function') {
@@ -2296,6 +2417,8 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
       execMode = 'LIVE';
       exchangeStatus = 'BITGET_LIVE';
       exchangeBalance = typeof data.balance_usdt === 'number' ? data.balance_usdt : 0;
+      liveTradeStats = null;
+      liveTradeHistory = [];
       serverBotSupported = data.supports_server_bot === true;
       if (!serverBotSupported) serverBotState = null;
       bridgeCaps = {
@@ -2315,6 +2438,8 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
       await syncWalletFromBridge();
       renderHeaderStatus();
       renderStats();
+      renderRightTabs();
+      renderRightPanel();
       closeApiDialog();
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
@@ -2331,6 +2456,8 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
     bridgeCaps = null;
     serverBotState = null;
     serverBotSupported = null;
+    liveTradeStats = null;
+    liveTradeHistory = [];
     stopWalletTimer();
     const h = host();
     if (h && typeof h.getTradingState === 'function') {
@@ -2494,7 +2621,7 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
         const logBtn = e.target.closest('[data-log-trade-id]');
         if (logBtn) {
           const id = logBtn.dataset.logTradeId;
-          const trade = pState.tradeHistory.find((t) => String(t.id) === String(id));
+          const trade = getActiveTradeHistory().find((t) => String(t.id) === String(id));
           const h = host();
           if (trade && h && typeof h.logTradingPnlToFinance === 'function') {
             h.logTradingPnlToFinance(trade);
@@ -2595,8 +2722,13 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
           loadMarketFeed();
         }
         if (execMode === 'LIVE' && exchangeStatus === 'BITGET_LIVE') {
+          liveTradeStats = null;
+          liveTradeHistory = [];
           syncWalletFromBridge();
           renderHeaderStatus();
+          renderStats();
+          renderRightTabs();
+          renderRightPanel();
         }
       });
     }
