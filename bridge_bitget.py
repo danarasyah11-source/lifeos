@@ -245,6 +245,46 @@ def _sign_request(timestamp, method, path, query_string="", body_str=""):
     return base64.b64encode(digest).decode("utf-8")
 
 
+_HTTP_LOCAL = threading.local()
+_POS_MODE_CACHE = {"mode": "", "ts": 0.0}
+_POS_MODE_CACHE_LOCK = threading.Lock()
+POS_MODE_CACHE_TTL_SEC = 300.0
+GET_MAX_RETRIES = 2
+
+
+def _get_http_session():
+    sess = getattr(_HTTP_LOCAL, "session", None)
+    if sess is None:
+        if hasattr(requests, "Session"):
+            sess = requests.Session()
+        else:
+            sess = requests
+        _HTTP_LOCAL.session = sess
+    return sess
+
+
+def _reset_http_session():
+    sess = getattr(_HTTP_LOCAL, "session", None)
+    if sess is not None and sess is not requests and hasattr(sess, "close"):
+        try:
+            sess.close()
+        except Exception:
+            pass
+    _HTTP_LOCAL.session = None
+
+
+def _short_network_error(exc):
+    raw = str(exc or "")
+    low = raw.lower()
+    if "nameresolutionerror" in low or "failed to resolve" in low or "errno 7" in low:
+        return "DNS gagal resolve api.bitget.com (sinyal HP sempat putus atau DNS ISP bermasalah)"
+    if "connecttimeout" in low or "readtimeout" in low or "timed out" in low:
+        return "Koneksi ke api.bitget.com timeout"
+    if "connectionerror" in low or "connection aborted" in low or "remote disconnected" in low:
+        return "Koneksi ke api.bitget.com terputus sementara"
+    return raw[:180] if len(raw) > 180 else raw
+
+
 def bitget_request(method, path, params=None, body=None, auth=True, is_write=False, client_oid=None):
     import json
 
@@ -265,30 +305,45 @@ def bitget_request(method, path, params=None, body=None, auth=True, is_write=Fal
     if BITGET_PAPER_TRADING:
         headers["paptrading"] = "1"
 
-    if auth:
-        ts = str(int(time.time() * 1000))
-        headers["ACCESS-KEY"] = BITGET_API_KEY
-        headers["ACCESS-SIGN"] = _sign_request(ts, method_u, path, query_string, body_str)
-        headers["ACCESS-TIMESTAMP"] = ts
-        headers["ACCESS-PASSPHRASE"] = BITGET_PASSPHRASE
+    max_attempts = (1 + GET_MAX_RETRIES) if (method_u == "GET" and not is_write) else 1
+    resp = None
+    last_exc = None
+    for attempt in range(max_attempts):
+        if auth:
+            ts = str(int(time.time() * 1000))
+            headers["ACCESS-KEY"] = BITGET_API_KEY
+            headers["ACCESS-SIGN"] = _sign_request(ts, method_u, path, query_string, body_str)
+            headers["ACCESS-TIMESTAMP"] = ts
+            headers["ACCESS-PASSPHRASE"] = BITGET_PASSPHRASE
 
-    try:
-        if method_u == "GET":
-            resp = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
-        elif method_u == "POST":
-            resp = requests.post(url, headers=headers, data=body_str, timeout=REQUEST_TIMEOUT)
-        else:
-            raise BitgetError(f"HTTP method tidak didukung: {method_u}", status=400)
-    except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
+        sess = _get_http_session()
+        try:
+            if method_u == "GET":
+                resp = sess.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
+            elif method_u == "POST":
+                resp = sess.post(url, headers=headers, data=body_str, timeout=REQUEST_TIMEOUT)
+            else:
+                raise BitgetError(f"HTTP method tidak didukung: {method_u}", status=400)
+            last_exc = None
+            break
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
+            last_exc = exc
+            _reset_http_session()
+            if attempt + 1 < max_attempts:
+                time.sleep(0.6 * (attempt + 1))
+                continue
+
+    if last_exc is not None:
+        short_err = _short_network_error(last_exc)
         if is_write:
             raise BitgetError(
-                f"Koneksi ke Bitget terputus/timeout saat mengirim order ({exc}). JANGAN kirim ulang otomatis; cek posisi/order di Bitget dulu.",
+                f"Koneksi ke Bitget terputus/timeout saat mengirim order ({short_err}). JANGAN kirim ulang otomatis; cek posisi/order di Bitget dulu.",
                 code="OUTCOME_UNKNOWN",
                 status=502,
                 outcome_unknown=True,
                 client_oid=client_oid,
             )
-        raise BitgetError(f"Gagal menghubungi API Bitget: {exc}", code="NETWORK_ERROR", status=502)
+        raise BitgetError(f"Gagal menghubungi API Bitget: {short_err}", code="NETWORK_ERROR", status=502)
 
     try:
         payload = resp.json()
@@ -344,7 +399,14 @@ def _format_symbol_label(raw_symbol):
     return raw_symbol
 
 
-def _fetch_futures_pos_mode(symbol="BTCUSDT"):
+def _fetch_futures_pos_mode(symbol="BTCUSDT", force=False):
+    now = time.time()
+    with _POS_MODE_CACHE_LOCK:
+        cached_mode = _POS_MODE_CACHE["mode"]
+        cached_ts = _POS_MODE_CACHE["ts"]
+        if not force and cached_mode and (now - cached_ts) < POS_MODE_CACHE_TTL_SEC:
+            return cached_mode
+
     target_symbol = (symbol or "BTCUSDT").strip().upper()
     if not SYMBOL_RE.match(target_symbol):
         target_symbol = "BTCUSDT"
@@ -362,10 +424,15 @@ def _fetch_futures_pos_mode(symbol="BTCUSDT"):
         if isinstance(single_acc, dict):
             mode = str(single_acc.get("posMode") or "").strip().lower()
             if mode in ("hedge_mode", "one_way_mode"):
+                with _POS_MODE_CACHE_LOCK:
+                    _POS_MODE_CACHE["mode"] = mode
+                    _POS_MODE_CACHE["ts"] = now
                 return mode
     except BitgetError as exc:
+        if cached_mode:
+            return cached_mode
         print(f"[PERINGATAN] Gagal deteksi posMode dari /mix/account/account ({target_symbol}): {exc.message}")
-    return ""
+    return cached_mode or ""
 
 
 def _fetch_futures_state(symbol=None):
@@ -419,7 +486,7 @@ def _fetch_futures_state(symbol=None):
             "time": time_str,
         })
 
-    # Bitget V2 /mix/account/accounts does NOT include posMode; query single account endpoint.
+    # Bitget V2 /mix/account/accounts does NOT include posMode; query single account endpoint (cached 5m).
     pos_mode = POS_MODE_OVERRIDE or str((usdt_acc or {}).get("posMode") or "").strip().lower()
     if pos_mode not in ("hedge_mode", "one_way_mode"):
         probe_symbol = symbol or (positions[0]["rawSymbol"] if positions else "BTCUSDT")
@@ -1489,22 +1556,35 @@ class ServerBot:
             self._log("ERROR", f"Order bot gagal ({symbol} {signal}): {exc.message}")
 
     def _run_loop(self, my_gen, stop_ev):
+        net_err_streak = 0
         while not stop_ev.is_set():
             with self._lock:
                 if my_gen != self._run_gen or not self._running:
                     break
                 interval = max(5, int(self._config.get("interval_sec", 15)))
+            wait_sec = interval
             try:
                 self.run_tick()
+                if net_err_streak > 0:
+                    self._log("INFO", "Koneksi API Bitget pulih kembali.")
+                    net_err_streak = 0
             except BitgetError as exc:
                 with self._lock:
                     self._state["last_error"] = exc.message
-                self._log("WARN", f"Tick bot error: {exc.message}")
+                if exc.code == "NETWORK_ERROR":
+                    net_err_streak += 1
+                    wait_sec = min(60, interval * (2 ** min(net_err_streak - 1, 2)))
+                    if net_err_streak <= 2 or net_err_streak % 4 == 0:
+                        self._log("WARN", f"{exc.message} (jeda {wait_sec}d, percobaan #{net_err_streak})")
+                else:
+                    net_err_streak = 0
+                    self._log("WARN", f"Tick bot error: {exc.message}")
             except Exception as exc:
+                net_err_streak = 0
                 with self._lock:
                     self._state["last_error"] = str(exc)
                 self._log("ERROR", f"Tick bot exception: {exc}")
-            stop_ev.wait(interval)
+            stop_ev.wait(wait_sec)
 
         with self._lock:
             if my_gen == self._run_gen:
