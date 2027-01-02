@@ -31,8 +31,9 @@ export MAX_ORDER_USDT="50"            # batas aman per order
 export MAX_LEVERAGE="5"               # batas aman leverage
 export BITGET_PAPER_TRADING="false"   # true jika pakai Demo Key
 export BRIDGE_DRY_RUN="false"         # true untuk tes payload saja
+export BOT_AUTO_START="false"         # true agar Bot 24/7 langsung aktif saat start
 
-# 5. Jalankan server bridge
+# 5. Jalankan server bridge (opsional di Termux: termux-wake-lock agar tidak sleep)
 HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
 
 # 6. Buka HTTPS tunnel (Cloudflare Tunnel) agar bisa diakses dari https://life.btcm.my.id
@@ -321,7 +322,10 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
   let showGroqKey = false;
   let exchangeStatus = 'PAPER'; // PAPER | BITGET_LIVE
   let exchangeBalance = null;
-  let bridgeCaps = null; // { maxOrderUsdt, maxLeverage, paperTrading, dryRun, posMode }
+  let bridgeCaps = null; // { maxOrderUsdt, maxLeverage, paperTrading, dryRun, posMode, supportsServerBot }
+  let serverBotState = null; // { ok, running, config, state, logs }
+  let serverBotSupported = null; // true | false | null
+  let serverBotBusy = false;
   const closingPosIds = new Set();
 
   // Lifecycle & timers
@@ -968,9 +972,160 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
       } else if (data && data.error) {
         addLog('WARN', `Sync Bitget gagal: ${data.error}`);
       }
+      if (serverBotSupported !== false) {
+        await syncServerBotStatus(false);
+      }
     } catch {
       // Abaikan sementara jika bridge offline saat auto-sync
     }
+  }
+
+  async function syncServerBotStatus(forceCheck) {
+    if (execMode !== 'LIVE' || !isValidHttpUrl(bridgeUrl) || !bridgeToken.trim()) {
+      if (isTabActive) renderServerBot();
+      return;
+    }
+    if (!forceCheck && serverBotSupported === false) {
+      if (isTabActive) renderServerBot();
+      return;
+    }
+    try {
+      const baseUrl = bridgeUrl.trim().replace(/\/$/, '');
+      const res = await fetch(`${baseUrl}/api/bot/status`, {
+        headers: bridgeHeaders(false),
+      });
+      if (res.status === 404) {
+        serverBotSupported = false;
+        serverBotState = null;
+        if (isTabActive) renderServerBot();
+        return;
+      }
+      if (res.status === 401) {
+        if (forceCheck) addLog('ERROR', 'Bridge menolak akses Bot Status (401).');
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data && data.ok) {
+        serverBotSupported = true;
+        serverBotState = data;
+        updateNavLiveDot();
+        if (isTabActive) renderServerBot();
+      }
+    } catch {
+      // Abaikan sementara jika bridge sedang unreachable
+    }
+  }
+
+  async function startServerBot() {
+    if (serverBotBusy || execMode !== 'LIVE' || !isValidHttpUrl(bridgeUrl) || !bridgeToken.trim()) return;
+    serverBotBusy = true;
+    if (isTabActive) renderServerBot();
+    try {
+      const baseUrl = bridgeUrl.trim().replace(/\/$/, '');
+      const payload = {
+        market: marketType,
+        symbol: pState.selectedPair.symbol,
+        timeframe: pState.timeframe,
+        amount_usdt: Number(pState.orderAmountUsdt) || 2,
+        leverage: marketType === 'SPOT' ? 1 : (Number(pState.leverage) || 1),
+        sl_pct: Number(pState.stopLossPct) || 1.5,
+        tp_pct: Number(pState.takeProfitPct) || 3.0,
+        daily_loss_limit_usdt: Number(pState.dailyLossLimitUsdt) || 1.0,
+        auto_pick_screener: Boolean(pState.autoPickScreener),
+      };
+      const res = await fetch(`${baseUrl}/api/bot/start`, {
+        method: 'POST',
+        headers: bridgeHeaders(true),
+        body: JSON.stringify(payload),
+      });
+      if (res.status === 404) {
+        serverBotSupported = false;
+        addLog('ERROR', 'Endpoint /api/bot/start tidak ditemukan. Perbarui bridge_bitget.py di Termux/VPS.');
+        toast('Perbarui bridge_bitget.py ke versi terbaru dulu.', 'error');
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        const msg = (data && data.error) || `HTTP ${res.status}`;
+        addLog('ERROR', `Gagal mengaktifkan Bot 24/7: ${msg}`);
+        toast(`Gagal start Bot 24/7: ${msg}`, 'error');
+        return;
+      }
+      serverBotSupported = true;
+      serverBotState = data;
+      updateNavLiveDot();
+      addLog('BUY', `Bot Server 24/7 AKTIF: ${payload.symbol} (${payload.timeframe}, ${payload.market}) | $${payload.amount_usdt} ${payload.leverage}x | SL ${payload.sl_pct}% TP ${payload.tp_pct}%.`);
+      toast('Bot Server 24/7 berhasil diaktifkan!');
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      addLog('ERROR', `Gagal menghubungi Bridge saat start Bot 24/7: ${msg}`);
+      toast(`Gagal start Bot 24/7: ${msg}`, 'error');
+    } finally {
+      serverBotBusy = false;
+      if (isTabActive) renderServerBot();
+    }
+  }
+
+  async function stopServerBot() {
+    if (serverBotBusy || execMode !== 'LIVE' || !isValidHttpUrl(bridgeUrl) || !bridgeToken.trim()) return;
+    serverBotBusy = true;
+    if (isTabActive) renderServerBot();
+    try {
+      const baseUrl = bridgeUrl.trim().replace(/\/$/, '');
+      const res = await fetch(`${baseUrl}/api/bot/stop`, {
+        method: 'POST',
+        headers: bridgeHeaders(false),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        const msg = (data && data.error) || `HTTP ${res.status}`;
+        addLog('ERROR', `Gagal menghentikan Bot 24/7: ${msg}`);
+        toast(`Gagal stop Bot 24/7: ${msg}`, 'error');
+        return;
+      }
+      serverBotState = data;
+      updateNavLiveDot();
+      addLog('INFO', 'Bot Server 24/7 dihentikan.');
+      toast('Bot Server 24/7 dihentikan.', 'info');
+    } catch (err) {
+      const msg = err && err.message ? err.message : String(err);
+      addLog('ERROR', `Gagal menghubungi Bridge saat stop Bot 24/7: ${msg}`);
+      toast(`Gagal stop Bot 24/7: ${msg}`, 'error');
+    } finally {
+      serverBotBusy = false;
+      if (isTabActive) renderServerBot();
+    }
+  }
+
+  function toggleServerBot() {
+    if (execMode !== 'LIVE') {
+      toast('Hubungkan Bitget Bridge terlebih dahulu.', 'info');
+      openApiDialog();
+      return;
+    }
+    if (serverBotSupported === false) {
+      syncServerBotStatus(true);
+      toast('Update bridge_bitget.py di Termux/VPS untuk memakai Bot 24/7.', 'error');
+      return;
+    }
+    if (serverBotState && serverBotState.running) {
+      stopServerBot();
+      return;
+    }
+    const orderAmt = Number(pState.orderAmountUsdt) || 2;
+    const lev = marketType === 'SPOT' ? 1 : (Number(pState.leverage) || 1);
+    const slPct = Number(pState.stopLossPct) || 1.5;
+    const tpPct = Number(pState.takeProfitPct) || 3.0;
+    const dll = Number(pState.dailyLossLimitUsdt) || 1.0;
+    const desc = `Bot Python akan berjalan 24/7 di Termux/VPS meski browser ditutup: ${pState.selectedPair.label} (${pState.timeframe}, ${marketType}), Order $${orderAmt}${marketType === 'USDT-FUTURES' ? ` lev ${lev}x` : ''}, SL ${slPct}%, TP ${tpPct}% (% harga dari entry — preset TP/SL server Bitget untuk Futures), Max Loss/Hari $${dll}. Order memakai uang asli sesuai batas server. Lanjutkan?`;
+    const h = host();
+    if (h && typeof h.openConfirm === 'function') {
+      h.openConfirm('Aktifkan Bot Server 24/7 (REAL)?', desc, () => {
+        startServerBot();
+      });
+      return;
+    }
+    startServerBot();
   }
 
   async function sendOrderToBridge(payloadObj) {
@@ -1031,6 +1186,8 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
         action: 'open',
         amount_usdt: orderAmt,
         leverage: lev,
+        sl_pct: Number(pState.stopLossPct) || 0,
+        tp_pct: Number(pState.takeProfitPct) || 0,
         type: 'MARKET',
       });
       if (res.ok) {
@@ -1430,7 +1587,108 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
   // --- UI RENDERERS ---
   function updateNavLiveDot() {
     const dot = document.getElementById('navTradingLiveDot');
-    if (dot) dot.classList.toggle('hidden', !agentActive);
+    const serverRunning = Boolean(serverBotState && serverBotState.running);
+    if (dot) dot.classList.toggle('hidden', !agentActive && !serverRunning);
+  }
+
+  function renderServerBot() {
+    const badge = document.getElementById('trServerBotBadge');
+    const meta = document.getElementById('trServerBotMeta');
+    const toggleBtn = document.getElementById('trServerBotToggleBtn');
+    const refreshBtn = document.getElementById('trServerBotRefreshBtn');
+    const warnEl = document.getElementById('trServerBotWarning');
+    const logsEl = document.getElementById('trServerBotLogs');
+    if (!badge && !meta && !toggleBtn && !warnEl && !logsEl) return;
+
+    const isLive = execMode === 'LIVE';
+    const running = Boolean(isLive && serverBotState && serverBotState.running);
+    const cfg = serverBotState && serverBotState.config ? serverBotState.config : null;
+    const st = serverBotState && serverBotState.state ? serverBotState.state : null;
+    const botLogs = serverBotState && Array.isArray(serverBotState.logs) ? serverBotState.logs : [];
+
+    if (badge) {
+      if (!isLive) {
+        badge.className = 'text-[10px] px-2 py-0.5 rounded-full font-semibold bg-slate-500/15 text-slate-300 border border-white/10 whitespace-nowrap';
+        badge.textContent = '● BUTUH BRIDGE';
+      } else if (serverBotSupported === false) {
+        badge.className = 'text-[10px] px-2 py-0.5 rounded-full font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30 whitespace-nowrap';
+        badge.textContent = '● PERLU UPDATE';
+      } else if (running) {
+        badge.className = 'text-[10px] px-2 py-0.5 rounded-full font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap';
+        badge.textContent = '● AKTIF 24/7';
+      } else {
+        badge.className = 'text-[10px] px-2 py-0.5 rounded-full font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30 whitespace-nowrap';
+        badge.textContent = '● MATI';
+      }
+    }
+
+    if (toggleBtn) {
+      toggleBtn.disabled = Boolean(serverBotBusy);
+      if (!isLive) {
+        toggleBtn.className = 'px-3.5 py-2 rounded-xl text-xs font-bold transition bg-white/10 hover:bg-white/20 text-white border border-white/10';
+        toggleBtn.textContent = 'Hubungkan Bridge';
+      } else if (running) {
+        toggleBtn.className = 'px-3.5 py-2 rounded-xl text-xs font-bold transition bg-rose-600 hover:bg-rose-500 text-white disabled:opacity-60';
+        toggleBtn.textContent = serverBotBusy ? 'Memproses...' : 'Stop Bot 24/7';
+      } else {
+        toggleBtn.className = 'px-3.5 py-2 rounded-xl text-xs font-bold transition bg-cyan-500 hover:bg-cyan-400 text-slate-950 disabled:opacity-60';
+        toggleBtn.textContent = serverBotBusy ? 'Memproses...' : 'Start Bot 24/7';
+      }
+    }
+
+    if (refreshBtn) {
+      refreshBtn.classList.toggle('hidden', !isLive);
+      refreshBtn.disabled = Boolean(serverBotBusy);
+    }
+
+    if (meta) {
+      if (!isLive) {
+        meta.innerHTML = 'Berjalan mandiri di Python <code class="text-cyan-300">bridge_bitget.py</code> meski browser ditutup. Hubungkan Bitget Bridge terlebih dahulu.';
+      } else if (serverBotSupported === false) {
+        meta.innerHTML = 'Versi <code class="text-amber-200">bridge_bitget.py</code> di Termux/VPS belum mendukung Bot 24/7. Unduh ulang file terbaru lalu restart.';
+      } else if (cfg && st) {
+        const pnlVal = Number(st.estimated_day_pnl) || 0;
+        const pnlCls = pnlVal >= 0 ? 'text-emerald-300' : 'text-rose-300';
+        const priceTxt = Number(st.last_price) > 0 ? `$${formatUsd(st.last_price, getPrecisionForPrice(st.last_price))}` : '—';
+        const rsiTxt = Number.isFinite(Number(st.last_rsi14)) ? Number(st.last_rsi14).toFixed(1) : '—';
+        const modeTag = serverBotState.dry_run ? ' • DRY RUN' : serverBotState.paper_trading ? ' • DEMO' : '';
+        meta.innerHTML = `${esc(cfg.symbol)} (${esc(cfg.timeframe)}, ${esc(cfg.market)}${esc(modeTag)}) • $${esc(cfg.amount_usdt)} ${esc(cfg.leverage)}x • SL ${esc(cfg.sl_pct)}% / TP ${esc(cfg.tp_pct)}% • Harga: <span class="text-cyan-300 tabular-nums">${esc(priceTxt)}</span> • Sinyal: <span class="font-semibold text-white">${esc(st.last_signal || 'HOLD')}</span> (RSI ${esc(rsiTxt)}) • Est. PnL Hari Ini: <span class="${pnlCls} font-semibold tabular-nums">${esc(formatSignedUsd(pnlVal))}</span>${st.last_tick_at ? ` • Tick ${esc(st.last_tick_at)}` : ''}`;
+      } else {
+        meta.innerHTML = 'Berjalan mandiri di Python <code class="text-cyan-300">bridge_bitget.py</code> meski browser ditutup. Futures memakai preset TP/SL di server Bitget.';
+      }
+    }
+
+    if (warnEl) {
+      let warnMsg = '';
+      if (isLive && running && agentActive) {
+        warnMsg = 'Peringatan: AI Browser (Start AI) dan Bot Server 24/7 sama-sama aktif! Matikan salah satu agar tidak mengirim double order.';
+      } else if (isLive && st && st.stop_reason === 'OUTCOME_UNKNOWN') {
+        warnMsg = 'Bot dihentikan otomatis karena status order tidak pasti (timeout). Cek posisi di Bitget sebelum mengaktifkan ulang!';
+      } else if (isLive && st && st.stop_reason === 'DAILY_LOSS_LIMIT') {
+        warnMsg = 'Bot dihentikan otomatis karena batas Max Loss/Hari tercapai.';
+      }
+      warnEl.classList.toggle('hidden', !warnMsg);
+      warnEl.textContent = warnMsg;
+    }
+
+    if (logsEl) {
+      if (!isLive || botLogs.length === 0) {
+        logsEl.classList.add('hidden');
+        logsEl.innerHTML = '';
+      } else {
+        logsEl.classList.remove('hidden');
+        logsEl.innerHTML = botLogs
+          .slice(0, 12)
+          .map((l) => {
+            let cls = 'text-cyan-400 font-bold';
+            if (l.type === 'BUY') cls = 'text-emerald-400 font-bold';
+            else if (l.type === 'SELL' || l.type === 'ERROR') cls = 'text-rose-400 font-bold';
+            else if (l.type === 'WARN') cls = 'text-amber-400 font-bold';
+            return `<div class="border-b border-white/5 pb-1 leading-relaxed"><span class="text-slate-500 tabular-nums">[${esc(l.time)}]</span> <span class="${cls}">${esc(l.type)}</span> <span class="text-slate-300 font-sans">${esc(l.text)}</span></div>`;
+          })
+          .join('');
+      }
+    }
   }
 
   function renderHeaderStatus() {
@@ -1481,6 +1739,7 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
         : 'px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition bg-violet-600 hover:bg-violet-500 text-white glow-purple';
       agentBtnLabel.textContent = agentActive ? 'Stop AI' : 'Start AI';
     }
+    renderServerBot();
   }
 
   function renderStats() {
@@ -1993,6 +2252,8 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
       exchangeStatus = 'PAPER';
       exchangeBalance = null;
       bridgeCaps = null;
+      serverBotState = null;
+      serverBotSupported = null;
       stopWalletTimer();
       const h = host();
       if (h && typeof h.getTradingState === 'function') {
@@ -2035,12 +2296,15 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
       execMode = 'LIVE';
       exchangeStatus = 'BITGET_LIVE';
       exchangeBalance = typeof data.balance_usdt === 'number' ? data.balance_usdt : 0;
+      serverBotSupported = data.supports_server_bot === true;
+      if (!serverBotSupported) serverBotState = null;
       bridgeCaps = {
         maxOrderUsdt: data.max_order_usdt,
         maxLeverage: data.max_leverage,
         paperTrading: Boolean(data.paper_trading),
         dryRun: Boolean(data.dry_run),
         posMode: data.pos_mode || '',
+        supportsServerBot: serverBotSupported,
       };
       addLog(
         'BUY',
@@ -2065,6 +2329,8 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
     exchangeStatus = 'PAPER';
     exchangeBalance = null;
     bridgeCaps = null;
+    serverBotState = null;
+    serverBotSupported = null;
     stopWalletTimer();
     const h = host();
     if (h && typeof h.getTradingState === 'function') {
@@ -2086,6 +2352,10 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
     bindClick('trApiBtn', openApiDialog);
     bindClick('trApiCloseBtn', closeApiDialog);
     bindClick('trAgentToggleBtn', toggleAgent);
+    bindClick('trServerBotToggleBtn', toggleServerBot);
+    bindClick('trServerBotRefreshBtn', () => {
+      syncServerBotStatus(true);
+    });
     bindClick('trResetPaperBtn', handleResetPaper);
     bindClick('trBuyBtn', () => executeOrder('BUY', 'Manual Order'));
     bindClick('trSellBtn', () => executeOrder('SELL', 'Manual Order'));

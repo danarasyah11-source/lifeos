@@ -769,6 +769,34 @@
                 </div>
               </div>
             </div>
+
+            <!-- Bot Server 24/7 (Python Bridge) -->
+            <div id="trServerBotCard" class="glass-card rounded-2xl p-4 sm:p-5 space-y-3 border border-cyan-500/20">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="space-y-0.5 min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <h3 class="text-sm font-bold text-white flex items-center gap-1.5">
+                      <i data-lucide="server" class="w-4 h-4 text-cyan-400"></i>
+                      <span>Bot Server 24/7 (Termux / VPS)</span>
+                    </h3>
+                    <span id="trServerBotBadge" class="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-slate-500/15 text-slate-300 border border-white/10 whitespace-nowrap">● BUTUH BRIDGE</span>
+                  </div>
+                  <p id="trServerBotMeta" class="text-[11px] text-slate-400 leading-relaxed">
+                    Berjalan mandiri di Python <code class="text-cyan-300">bridge_bitget.py</code> meski browser ditutup. Futures memakai preset TP/SL di server Bitget.
+                  </p>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button type="button" id="trServerBotRefreshBtn" class="px-2.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 text-xs font-semibold transition" title="Cek status Bot Server">
+                    Refresh
+                  </button>
+                  <button type="button" id="trServerBotToggleBtn" class="px-3.5 py-2 rounded-xl text-xs font-bold transition bg-cyan-500 hover:bg-cyan-400 text-slate-950">
+                    Start Bot 24/7
+                  </button>
+                </div>
+              </div>
+              <div id="trServerBotWarning" class="hidden rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-[11px] text-amber-200 leading-relaxed"></div>
+              <div id="trServerBotLogs" class="hidden bg-slate-950/70 border border-white/10 rounded-xl p-2.5 space-y-1.5 max-h-36 overflow-y-auto custom-scroll font-mono text-[10px]"></div>
+            </div>
           </div>
 
           <!-- Right: Positions / Screener / History + AI Logs -->
@@ -3788,7 +3816,7 @@
   </script>
 
   <!-- AI Trading Agent Pro Module -->
-  <script src="./trading-agent.js?v=4"></script>
+  <script src="./trading-agent.js?v=5"></script>
 
   <!-- Firebase Cloud Auth & Per-User Firestore Sync (lifeos-db) -->
   <script type="module">
