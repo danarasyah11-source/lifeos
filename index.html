@@ -1417,60 +1417,59 @@
 
       <!-- Bridge Code Tab Pane -->
       <div id="trApiBridgePane" class="hidden space-y-3">
-        <div class="flex items-start justify-between gap-2">
-          <p class="text-xs text-slate-400 leading-relaxed">
-            Jalankan Flask Bridge di Termux/VPS agar Secret Key aman dan saldo <code class="text-cyan-300">/api/balance</code> tersinkron:
-          </p>
-          <button type="button" id="trCopyBridgeBtn" class="shrink-0 px-3 py-1.5 rounded-lg bg-violet-600/25 hover:bg-violet-600/40 border border-violet-500/35 text-violet-200 text-[11px] font-semibold transition">
-            Salin Kode
+        <p class="text-xs text-slate-300 leading-relaxed">
+          Unduh <code class="text-cyan-300">bridge_bitget.py</code> ke Termux/VPS dan jalankan dengan environment variable milikmu. <strong>API Key, Secret, dan Passphrase Bitget tidak pernah diketik di browser.</strong>
+        </p>
+        <div class="flex flex-wrap gap-2">
+          <a href="./bridge_bitget.py" download="bridge_bitget.py" class="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-[11px] font-bold transition">
+            Unduh bridge_bitget.py
+          </a>
+          <button type="button" id="trCopyBridgeBtn" class="px-3 py-1.5 rounded-lg bg-violet-600/25 hover:bg-violet-600/40 border border-violet-500/35 text-violet-200 text-[11px] font-semibold transition">
+            Salin Perintah Setup
           </button>
         </div>
         <pre id="trBridgeCodePre" class="bg-slate-950 border border-white/10 rounded-xl p-3 text-[11px] font-mono text-emerald-300 overflow-x-auto max-h-60 custom-scroll"></pre>
       </div>
 
-      <!-- Binance / Bitget Form Pane -->
+      <!-- Bitget / Bridge Form Pane -->
       <div id="trApiExchangePane" class="space-y-3">
-        <div class="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5 text-[11px] text-amber-200 leading-relaxed">
-          Mode <strong>LIVE</strong> memakai saldo &amp; posisi asli dari Bridge (<code class="text-amber-100">/api/balance</code>). Mode <strong>PAPER</strong> memotong entry fee, exit fee, slippage &amp; funding secara lokal. API Key/Secret hanya disimpan di memori sesi ini (tidak dikirim ke cloud).
+        <div id="trApiExchangeHint" class="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5 text-[11px] text-amber-200 leading-relaxed">
+          API Key, Secret Key, dan Passphrase Bitget <strong>disimpan aman di Termux/VPS</strong> (<code class="text-amber-100">bridge_bitget.py</code>) — bukan di browser dan bukan di cloud. Matikan izin <strong>Withdraw</strong> pada API Key Bitget kamu.
         </div>
 
         <div>
           <label for="trExecMode" class="block text-xs text-slate-400 mb-1">Mode Eksekusi</label>
           <select id="trExecMode" class="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500">
             <option value="PAPER">Paper Trading (Simulasi + Fee Nyata)</option>
-            <option value="LIVE">Real Trading via Backend Bridge (Termux / Flask)</option>
+            <option value="LIVE">Real Trading via Bitget Bridge (Termux / VPS)</option>
           </select>
         </div>
 
         <div id="trLiveBridgeFields" class="hidden space-y-2.5">
           <div>
-            <label for="trBridgeUrl" class="block text-xs text-slate-400 mb-1">Bridge Server URL</label>
-            <input id="trBridgeUrl" type="url" placeholder="https://bridge-kamu.contoh.com atau http://localhost:5000" class="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500" />
+            <label for="trMarketType" class="block text-xs text-slate-400 mb-1">Market Bitget</label>
+            <select id="trMarketType" class="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500">
+              <option value="USDT-FUTURES">USDT-FUTURES (Perpetual Leverage)</option>
+              <option value="SPOT">SPOT (Beli / Jual Spot)</option>
+            </select>
+          </div>
+          <div>
+            <label for="trBridgeUrl" class="block text-xs text-slate-400 mb-1">Bridge Server URL (HTTPS Tunnel / VPS)</label>
+            <input id="trBridgeUrl" type="url" placeholder="https://bridge-kamu.trycloudflare.com" class="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500" />
+          </div>
+          <div>
+            <label for="trBridgeToken" class="block text-xs text-slate-400 mb-1">Bridge Auth Token (disimpan lokal di browser ini)</label>
+            <div class="relative">
+              <input id="trBridgeToken" type="password" autocomplete="off" placeholder="Masukkan BRIDGE_AUTH_TOKEN dari Termux/VPS..." class="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 pr-9 text-xs text-white focus:outline-none focus:border-violet-500" />
+              <button type="button" id="trToggleBridgeTokenBtn" aria-label="Tampilkan atau sembunyikan Bridge Auth Token" class="absolute right-2.5 top-2 text-slate-400 hover:text-white">
+                <i data-lucide="eye" class="w-4 h-4"></i>
+              </button>
+            </div>
           </div>
           <label for="trAutoSyncWallet" class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
             <input id="trAutoSyncWallet" type="checkbox" checked class="rounded accent-violet-500" />
-            <span>Auto-Sync Wallet &amp; Posisi tiap 10 detik</span>
+            <span>Auto-Sync Saldo &amp; Posisi asli tiap 10 detik</span>
           </label>
-        </div>
-
-        <div>
-          <label id="trApiKeyLabel" for="trApiKeyInput" class="block text-xs text-slate-400 mb-1">Binance API Key</label>
-          <input id="trApiKeyInput" type="text" autocomplete="off" placeholder="Masukkan API Key..." class="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500" />
-        </div>
-
-        <div>
-          <label for="trApiSecretInput" class="block text-xs text-slate-400 mb-1">Secret Key</label>
-          <div class="relative">
-            <input id="trApiSecretInput" type="password" autocomplete="off" placeholder="Masukkan Secret Key..." class="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 pr-9 text-xs text-white focus:outline-none focus:border-violet-500" />
-            <button type="button" id="trToggleSecretBtn" aria-label="Tampilkan atau sembunyikan Secret Key" class="absolute right-2.5 top-2 text-slate-400 hover:text-white">
-              <i data-lucide="eye" class="w-4 h-4"></i>
-            </button>
-          </div>
-        </div>
-
-        <div id="trBitgetPassWrap" class="hidden">
-          <label for="trBitgetPassInput" class="block text-xs text-slate-400 mb-1">Bitget Passphrase</label>
-          <input id="trBitgetPassInput" type="password" autocomplete="off" placeholder="Masukkan Passphrase Bitget..." class="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500" />
         </div>
 
         <div class="flex gap-2 pt-2">
@@ -3789,7 +3788,7 @@
   </script>
 
   <!-- AI Trading Agent Pro Module -->
-  <script src="./trading-agent.js?v=1"></script>
+  <script src="./trading-agent.js?v=2"></script>
 
   <!-- Firebase Cloud Auth & Per-User Firestore Sync (lifeos-db) -->
   <script type="module">

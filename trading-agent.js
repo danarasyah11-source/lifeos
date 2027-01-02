@@ -11,37 +11,32 @@
 
   const TIMEFRAMES = ['1m', '5m', '15m', '1h'];
 
-  const PYTHON_BRIDGE_CODE = `from flask import Flask, request, jsonify
-from flask_cors import CORS
-import os
+  const PYTHON_BRIDGE_CODE = `# 1. Install dependensi di Termux / Linux / VPS
+pip install flask flask-cors requests
 
-app = Flask(__name__)
-CORS(app)
+# 2. Unduh skrip bridge resmi (tanpa API key di kode)
+curl -O https://life.btcm.my.id/bridge_bitget.py
 
-@app.route("/api/status", methods=["GET"])
-def status():
-    return jsonify({
-        "ok": True,
-        "exchange": os.getenv("ACTIVE_EXCHANGE", "binance"),
-        "balance_usdt": 1000.00
-    })
+# 3. Buat token pengaman acak untuk menghubungkan web ke bridge
+export BRIDGE_AUTH_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+echo "Salin token ini ke form Bridge Auth Token: $BRIDGE_AUTH_TOKEN"
 
-@app.route("/api/balance", methods=["GET"])
-def balance():
-    # Ganti dengan fetch saldo asli Binance/Bitget (Unified/Futures)
-    return jsonify({"ok": True, "balance_usdt": 1000.00, "positions": []})
+# 4. Isi kredensial Bitget HANYA di Termux / VPS (matikan izin Withdraw!)
+export BITGET_API_KEY="isi_api_key_bitget_kamu"
+export BITGET_SECRET_KEY="isi_secret_key_bitget_kamu"
+export BITGET_PASSPHRASE="isi_passphrase_bitget_kamu"
+export BITGET_MARKET_MODE="futures"   # futures atau spot
+export BITGET_MARGIN_MODE="isolated"  # isolated atau crossed
+export MAX_ORDER_USDT="50"            # batas aman per order
+export MAX_LEVERAGE="5"               # batas aman leverage
+export BITGET_PAPER_TRADING="false"   # true jika pakai Demo Key
+export BRIDGE_DRY_RUN="false"         # true untuk tes payload saja
 
-@app.route("/api/order", methods=["POST"])
-def create_order():
-    data = request.get_json() or {}
-    return jsonify({
-        "ok": True,
-        "message": f"Order {data.get('side')} {data.get('symbol')} diterima bridge",
-        "payload": data
-    })
+# 5. Jalankan server bridge
+HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
 
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000)`;
+# 6. Buka HTTPS tunnel (Cloudflare Tunnel) agar bisa diakses dari https://life.btcm.my.id
+# cloudflared tunnel --url http://127.0.0.1:5000`;
 
   const MOCK_TICKERS = [
     { symbol: 'SUIUSDT', lastPrice: '4.62', priceChangePercent: '14.2', quoteVolume: '420000000' },
@@ -310,20 +305,20 @@ if __name__ == "__main__":
   let rightTab = 'positions'; // positions | screener | history
   let mobileTab = 'chart'; // chart | positions | logs
 
-  // Exchange API modal state (secrets strictly in memory!)
-  let apiTab = 'binance'; // binance | bitget | bridge
+  // Exchange Bridge modal state (API keys stay on Termux/VPS, NEVER in browser or Firestore!)
+  let apiTab = 'bitget'; // bitget | bridge
   let execMode = 'PAPER'; // PAPER | LIVE
+  let marketType = String(safeGet('bridge_market_type', 'USDT-FUTURES') || 'USDT-FUTURES');
+  if (marketType !== 'SPOT' && marketType !== 'USDT-FUTURES') marketType = 'USDT-FUTURES';
   let bridgeUrl = String(safeGet('bridge_url', '') || '');
+  let bridgeToken = String(safeGet('bridge_auth_token', '') || '');
   let groqApiKey = String(safeGet('groq_api_key', '') || '');
-  let binanceKey = '';
-  let binanceSecret = '';
-  let bitgetKey = '';
-  let bitgetSecret = '';
-  let bitgetPass = '';
-  let showSecret = false;
+  let showBridgeToken = false;
   let showGroqKey = false;
-  let exchangeStatus = 'PAPER'; // PAPER | BINANCE_LIVE | BITGET_LIVE
+  let exchangeStatus = 'PAPER'; // PAPER | BITGET_LIVE
   let exchangeBalance = null;
+  let bridgeCaps = null; // { maxOrderUsdt, maxLeverage, paperTrading, dryRun, posMode }
+  const closingPosIds = new Set();
 
   // Lifecycle & timers
   let initialized = false;
@@ -383,6 +378,7 @@ if __name__ == "__main__":
 
   function getMarkPrice(pos) {
     if (!pos) return livePrice;
+    if (execMode === 'LIVE' && Number(pos.markPrice) > 0) return Number(pos.markPrice);
     const sym = String(pos.rawSymbol || '').toUpperCase();
     if (sym === pState.selectedPair.symbol) return livePrice;
     if (Number(priceMap[sym]) > 0) return Number(priceMap[sym]);
@@ -403,6 +399,9 @@ if __name__ == "__main__":
 
   function getTotalUnrealizedNetPnl() {
     return pState.positions.reduce((sum, p) => {
+      if (execMode === 'LIVE' && typeof p.unrealizedPnl === 'number' && Number.isFinite(p.unrealizedPnl)) {
+        return sum + p.unrealizedPnl;
+      }
       const calc = calcNetTrade({
         side: p.side,
         entryPrice: Number(p.entryPrice) || 0,
@@ -712,65 +711,123 @@ if __name__ == "__main__":
   }
 
   // --- BRIDGE SYNC & ORDER FORWARDING ---
+  function bridgeHeaders(includeJson) {
+    const h = {};
+    if (includeJson) h['Content-Type'] = 'application/json';
+    if (bridgeToken && bridgeToken.trim()) {
+      h['Authorization'] = `Bearer ${bridgeToken.trim()}`;
+    }
+    return h;
+  }
+
   async function syncWalletFromBridge() {
-    if (execMode !== 'LIVE' || !isValidHttpUrl(bridgeUrl)) return;
+    if (execMode !== 'LIVE' || !isValidHttpUrl(bridgeUrl) || !bridgeToken.trim()) return;
     try {
       const baseUrl = bridgeUrl.trim().replace(/\/$/, '');
-      const res = await fetch(`${baseUrl}/api/balance`);
+      const res = await fetch(`${baseUrl}/api/balance?market=${encodeURIComponent(marketType)}`, {
+        headers: bridgeHeaders(false),
+      });
+      if (res.status === 401) {
+        addLog('ERROR', 'Bridge menolak akses (401): periksa Bridge Auth Token.');
+        return;
+      }
       const data = await res.json();
       if (data && data.ok && typeof data.balance_usdt === 'number') {
         exchangeBalance = data.balance_usdt;
         if (Array.isArray(data.positions)) {
           pState.positions = data.positions.slice(0, 50);
-          persistState();
+          pState.positions.forEach((pos) => {
+            if (pos && pos.rawSymbol && Number(pos.markPrice) > 0) {
+              priceMap[String(pos.rawSymbol).toUpperCase()] = Number(pos.markPrice);
+            }
+          });
         }
+        updateNavLiveDot();
         if (isTabActive) {
           renderStats();
+          renderRightTabs();
           renderRightPanel();
+          renderMobileTabs();
         }
+      } else if (data && data.error) {
+        addLog('WARN', `Sync Bitget gagal: ${data.error}`);
       }
     } catch {
       // Abaikan sementara jika bridge offline saat auto-sync
     }
   }
 
-  async function sendOrderToBridge(side, symbol, amountUsdt) {
-    if (execMode !== 'LIVE' || !isValidHttpUrl(bridgeUrl)) return;
+  async function sendOrderToBridge(payloadObj) {
+    if (execMode !== 'LIVE' || !isValidHttpUrl(bridgeUrl) || !bridgeToken.trim()) {
+      return { ok: false, error: 'Bridge belum terhubung (cek URL & Auth Token).' };
+    }
     try {
       const baseUrl = bridgeUrl.trim().replace(/\/$/, '');
       const res = await fetch(`${baseUrl}/api/order`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          exchange: apiTab === 'bitget' ? 'bitget' : 'binance',
-          symbol,
-          side,
-          amount_usdt: amountUsdt,
-          leverage: pState.leverage,
-          type: 'MARKET',
-        }),
+        headers: bridgeHeaders(true),
+        body: JSON.stringify(Object.assign({ market: marketType }, payloadObj)),
       });
-      const data = await res.json();
-      addLog('ORDER', `Bridge response: ${(data && data.message) || 'Order terkirim.'}`);
-      syncWalletFromBridge();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        if (data && data.outcomeUnknown) {
+          const msg = `STATUS ORDER TIDAK PASTI (${data.clientOid || '-'}): ${data.error || 'timeout'}. JANGAN kirim ulang otomatis; cek langsung di Bitget.`;
+          addLog('ERROR', msg);
+          toast('Status order tidak pasti! Cek Bitget sebelum retry.', 'error');
+        } else {
+          const msg = (data && data.error) || `HTTP ${res.status}`;
+          addLog('ERROR', `Bridge menolak order: ${msg}`);
+          toast(`Order gagal: ${msg}`, 'error');
+        }
+        return { ok: false, error: data && data.error, outcomeUnknown: Boolean(data && data.outcomeUnknown) };
+      }
+      addLog('ORDER', data.message || 'Order berhasil dikirim ke Bitget.');
+      toast(data.dry_run ? 'DRY RUN order sukses (cek Log AI)' : 'Order terkirim ke Bitget!');
+      await syncWalletFromBridge();
+      return { ok: true, data };
     } catch (err) {
-      addLog('ERROR', `Gagal mengirim order ke Bridge: ${err && err.message ? err.message : String(err)}`);
+      const msg = err && err.message ? err.message : String(err);
+      addLog('ERROR', `Gagal menghubungi Bridge saat kirim order (${msg}). Cek posisi di Bitget sebelum mengulang!`);
+      toast('Koneksi Bridge putus saat kirim order. Cek Bitget!', 'error');
+      return { ok: false, error: msg, outcomeUnknown: true };
     }
   }
 
   // --- EXECUTION ENGINE ---
-  function executeOrder(side, reason) {
+  async function executeOrderNow(side, reason) {
     if (!(livePrice > 0)) {
       addLog('WARN', 'Harga live belum tersedia. Tunggu beberapa detik.');
       return;
     }
     const orderAmt = Number(pState.orderAmountUsdt) || 100;
-    const lev = Number(pState.leverage) || 1;
+    const lev = marketType === 'SPOT' ? 1 : (Number(pState.leverage) || 1);
     const fee = Number(pState.feePct) || 0;
     const entryFee = orderAmt * lev * (fee / 100);
     const totalRequired = orderAmt + entryFee;
 
-    if (execMode === 'PAPER' && pState.balance < totalRequired) {
+    if (execMode === 'LIVE') {
+      const pair = pState.selectedPair;
+      addLog('INFO', `Mengirim order REAL ${side} ${pair.label} ($${orderAmt}${marketType === 'USDT-FUTURES' ? `, ${lev}x` : ', SPOT'}) ke Bridge...`);
+      const res = await sendOrderToBridge({
+        exchange: 'bitget',
+        symbol: pair.symbol,
+        side,
+        action: 'open',
+        amount_usdt: orderAmt,
+        leverage: lev,
+        type: 'MARKET',
+      });
+      if (res.ok) {
+        const lastBarTime = candles.length > 0 ? candles[candles.length - 1].time : null;
+        if (lastBarTime !== null) {
+          signals = [...signals.slice(-15), { time: lastBarTime, side, price: livePrice }];
+        }
+        if (isTabActive) renderChart();
+      }
+      return;
+    }
+
+    if (pState.balance < totalRequired) {
       addLog('WARN', `Saldo Paper tidak cukup (butuh $${totalRequired.toFixed(2)} incl. fee).`);
       toast('Saldo Paper tidak cukup untuk membuka posisi.', 'error');
       return;
@@ -783,17 +840,15 @@ if __name__ == "__main__":
       side,
       entryPrice: livePrice,
       amountUsdt: orderAmt,
-      leverage: lev,
+      leverage: Number(pState.leverage) || 1,
       entryFee,
-      size: (orderAmt * lev) / livePrice,
+      size: (orderAmt * (Number(pState.leverage) || 1)) / livePrice,
       precision: pState.selectedPair.precision || getPrecisionForPrice(livePrice),
       time: new Date().toLocaleTimeString('id-ID'),
     };
 
     pState.positions = [newPos, ...pState.positions].slice(0, 50);
-    if (execMode === 'PAPER') {
-      pState.balance = Math.max(0, pState.balance - totalRequired);
-    }
+    pState.balance = Math.max(0, pState.balance - totalRequired);
     priceMap[newPos.rawSymbol] = livePrice;
 
     const lastBarTime = candles.length > 0 ? candles[candles.length - 1].time : null;
@@ -807,7 +862,6 @@ if __name__ == "__main__":
       `${side} ${pState.selectedPair.label} @ $${livePrice.toFixed(prec)} (Fee $${entryFee.toFixed(2)}) — ${reason}`
     );
     persistState();
-    sendOrderToBridge(side, pState.selectedPair.symbol, orderAmt);
     updateNavLiveDot();
     if (isTabActive) {
       renderStats();
@@ -818,10 +872,50 @@ if __name__ == "__main__":
     }
   }
 
-  function closePosition(posId) {
+  function executeOrder(side, reason, skipConfirm) {
+    if (execMode === 'LIVE' && !skipConfirm) {
+      const h = host();
+      const orderAmt = Number(pState.orderAmountUsdt) || 100;
+      const lev = marketType === 'SPOT' ? 1 : (Number(pState.leverage) || 1);
+      const desc = `Kamu akan mengirim order UANG ASLI ke Bitget (${marketType}): ${side} ${pState.selectedPair.label} senilai $${orderAmt}${marketType === 'USDT-FUTURES' ? ` dengan leverage ${lev}x` : ''}. Lanjutkan?`;
+      if (h && typeof h.openConfirm === 'function') {
+        h.openConfirm(`Konfirmasi Order REAL ${side}`, desc, () => {
+          executeOrderNow(side, reason);
+        });
+        return;
+      }
+    }
+    executeOrderNow(side, reason);
+  }
+
+  async function closePositionNow(posId) {
     const idx = pState.positions.findIndex((p) => String(p.id) === String(posId));
     if (idx === -1) return;
     const target = pState.positions[idx];
+
+    if (execMode === 'LIVE') {
+      const key = String(target.id);
+      if (closingPosIds.has(key)) return;
+      closingPosIds.add(key);
+      try {
+        addLog('INFO', `Menutup posisi REAL ${target.symbol} (${target.holdSide || target.side}) di Bitget...`);
+        await sendOrderToBridge({
+          exchange: 'bitget',
+          symbol: target.rawSymbol,
+          side: target.side === 'BUY' ? 'SELL' : 'BUY',
+          action: 'close',
+          hold_side: target.holdSide,
+          amount_usdt: target.amountUsdt,
+          leverage: target.leverage || 1,
+          type: 'MARKET',
+          market: target.market || marketType,
+        });
+      } finally {
+        closingPosIds.delete(key);
+      }
+      return;
+    }
+
     const exitPrice = getMarkPrice(target);
     const calc = calcNetTrade({
       side: target.side,
@@ -836,15 +930,13 @@ if __name__ == "__main__":
 
     pState.positions = pState.positions.filter((p) => String(p.id) !== String(posId));
 
-    if (execMode === 'PAPER') {
-      const credit =
-        (Number(target.amountUsdt) || 0) +
-        calc.grossPnl -
-        calc.exitFee -
-        calc.slippageCost -
-        calc.fundingCost;
-      pState.balance = Math.max(0, pState.balance + credit);
-    }
+    const credit =
+      (Number(target.amountUsdt) || 0) +
+      calc.grossPnl -
+      calc.exitFee -
+      calc.slippageCost -
+      calc.fundingCost;
+    pState.balance = Math.max(0, pState.balance + credit);
 
     pState.tradeHistory = [
       {
@@ -868,7 +960,6 @@ if __name__ == "__main__":
       `Tutup ${target.side} ${target.symbol} | Gross: ${formatSignedUsd(calc.grossPnl)} | Cost: -$${calc.totalCosts.toFixed(2)} | Net: ${formatSignedUsd(calc.netPnl)}`
     );
     persistState();
-    sendOrderToBridge(target.side === 'BUY' ? 'SELL' : 'BUY', target.rawSymbol, target.amountUsdt);
     checkDailyLossGuard();
     updateNavLiveDot();
     if (isTabActive) {
@@ -880,13 +971,46 @@ if __name__ == "__main__":
     }
   }
 
+  function closePosition(posId, skipConfirm) {
+    if (execMode === 'LIVE' && !skipConfirm) {
+      const target = pState.positions.find((p) => String(p.id) === String(posId));
+      const h = host();
+      if (target && h && typeof h.openConfirm === 'function') {
+        h.openConfirm(
+          `Tutup Posisi REAL ${target.symbol}?`,
+          `Posisi ${target.side} ${target.symbol} (${target.holdSide || marketType}) akan ditutup dengan MARKET order di akun Bitget asli.`,
+          () => {
+            closePositionNow(posId);
+          }
+        );
+        return;
+      }
+    }
+    closePositionNow(posId);
+  }
+
   function closeAllPositions() {
     const ids = pState.positions.map((p) => p.id);
-    ids.forEach((id) => closePosition(id));
+    if (ids.length === 0) return;
+    if (execMode === 'LIVE') {
+      const h = host();
+      if (h && typeof h.openConfirm === 'function') {
+        h.openConfirm(
+          'Emergency Close All (REAL)?',
+          `Semua ${ids.length} posisi terbuka di Bitget akan langsung ditutup dengan MARKET order. Lanjutkan?`,
+          () => {
+            ids.forEach((id) => closePositionNow(id));
+          }
+        );
+        return;
+      }
+    }
+    ids.forEach((id) => closePositionNow(id));
   }
 
   function checkAutoSlTp() {
     if (slTpBusy || pState.positions.length === 0) return;
+    if (execMode === 'LIVE' && !agentActive) return; // In LIVE mode, auto SL/TP runs only when AI Agent is explicitly active
     slTpBusy = true;
     try {
       const snapshot = pState.positions.slice();
@@ -903,7 +1027,7 @@ if __name__ == "__main__":
             pct >= Math.abs(pState.takeProfitPct) ? 'BUY' : 'WARN',
             `${pct >= Math.abs(pState.takeProfitPct) ? 'Take Profit' : 'Stop Loss'} terpicu (${pct.toFixed(2)}%) pada ${pos.symbol}.`
           );
-          closePosition(pos.id);
+          closePosition(pos.id, true);
         }
       });
     } finally {
@@ -986,8 +1110,8 @@ if __name__ == "__main__":
             'HOLD';
           lastSignalTime = now;
           const upper = String(reply).trim().toUpperCase();
-          if (upper.startsWith('BUY')) executeOrder('BUY', `Groq AI: ${reply}`);
-          else if (upper.startsWith('SELL')) executeOrder('SELL', `Groq AI: ${reply}`);
+          if (upper.startsWith('BUY')) executeOrder('BUY', `Groq AI: ${reply}`, true);
+          else if (upper.startsWith('SELL')) executeOrder('SELL', `Groq AI: ${reply}`, true);
           else addLog('INFO', `Groq AI: ${reply}`);
         } catch {
           addLog('ERROR', 'Gagal menghubungi Groq API.');
@@ -995,10 +1119,10 @@ if __name__ == "__main__":
       } else {
         if (latestEma9 > latestEma21 && rsi14 < 65) {
           lastSignalTime = now;
-          executeOrder('BUY', `Quant AI (EMA9 > EMA21, RSI ${rsi14.toFixed(1)})`);
+          executeOrder('BUY', `Quant AI (EMA9 > EMA21, RSI ${rsi14.toFixed(1)})`, true);
         } else if (latestEma9 < latestEma21 && rsi14 > 35) {
           lastSignalTime = now;
-          executeOrder('SELL', `Quant AI (EMA9 < EMA21, RSI ${rsi14.toFixed(1)})`);
+          executeOrder('SELL', `Quant AI (EMA9 < EMA21, RSI ${rsi14.toFixed(1)})`, true);
         }
       }
     }, 8000);
@@ -1019,6 +1143,16 @@ if __name__ == "__main__":
       stopAgentLoop();
       addLog('INFO', 'AI Agent dihentikan oleh pengguna.');
     } else {
+      if (execMode === 'LIVE') {
+        const h = host();
+        const desc = `AI Agent akan mengirim order UANG ASLI otomatis ke Bitget (${marketType}) senilai $${pState.orderAmountUsdt} per sinyal (batas server MAX_ORDER_USDT & MAX_LEVERAGE tetap berlaku). Lanjutkan?`;
+        if (h && typeof h.openConfirm === 'function') {
+          h.openConfirm('Aktifkan AI Agent (REAL TRADING)?', desc, () => {
+            startAgentLoop();
+          });
+          return;
+        }
+      }
       checkDailyLossGuard();
       if (getRealizedNetPnl() <= -Math.abs(pState.dailyLossLimitUsdt)) {
         toast('Realized Net PnL telah mencapai Daily Loss Limit. Naikkan limit atau reset paper.', 'error');
@@ -1110,16 +1244,14 @@ if __name__ == "__main__":
     const apiBtn = document.getElementById('trApiBtn');
     const apiBtnLabel = document.getElementById('trApiBtnLabel');
     if (apiBtn && apiBtnLabel) {
-      const isLiveEx = exchangeStatus === 'BINANCE_LIVE' || exchangeStatus === 'BITGET_LIVE';
+      const isLiveEx = exchangeStatus === 'BITGET_LIVE';
       apiBtn.className = isLiveEx
         ? 'px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
         : 'px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition bg-white/5 border-white/10 text-slate-200 hover:bg-white/10';
-      apiBtnLabel.textContent =
-        exchangeStatus === 'BINANCE_LIVE'
-          ? 'Binance Live'
-          : exchangeStatus === 'BITGET_LIVE'
-          ? 'Bitget Live'
-          : 'Exchange API (Paper)';
+      const suffix = bridgeCaps && bridgeCaps.dryRun ? ' • DRY' : bridgeCaps && bridgeCaps.paperTrading ? ' • DEMO' : '';
+      apiBtnLabel.textContent = isLiveEx
+        ? `Bitget Live (${marketType === 'SPOT' ? 'SPOT' : 'FUT'}${suffix})`
+        : 'Exchange API (Paper)';
     }
 
     const agentBtn = document.getElementById('trAgentToggleBtn');
@@ -1370,6 +1502,7 @@ if __name__ == "__main__":
         .map((p) => {
           const mark = getMarkPrice(p);
           const prec = p.precision || getPrecisionForPrice(mark);
+          const useLivePnl = execMode === 'LIVE' && typeof p.unrealizedPnl === 'number' && Number.isFinite(p.unrealizedPnl);
           const calc = calcNetTrade({
             side: p.side,
             entryPrice: Number(p.entryPrice) || 0,
@@ -1380,23 +1513,28 @@ if __name__ == "__main__":
             slippagePct: pState.slippagePct,
             fundingPct: pState.fundingPct,
           });
+          const shownPnl = useLivePnl ? p.unrealizedPnl : calc.netPnl;
           const sideCls = p.side === 'BUY' ? 'text-emerald-400' : 'text-rose-400';
-          const pnlCls = calc.netPnl >= 0 ? 'text-emerald-400 font-bold tabular-nums' : 'text-rose-400 font-bold tabular-nums';
+          const pnlCls = shownPnl >= 0 ? 'text-emerald-400 font-bold tabular-nums' : 'text-rose-400 font-bold tabular-nums';
+          const metaLine = useLivePnl
+            ? `Margin/Val: $${(Number(p.amountUsdt) || 0).toFixed(2)} • Qty: ${Number(p.size || 0).toFixed(4)}`
+            : `Size: $${(Number(p.amountUsdt) || 0).toFixed(0)} • Cost: -$${calc.totalCosts.toFixed(2)}`;
+          const badgeTxt = p.holdSide === 'spot' ? 'SPOT' : `${p.leverage || 1}x`;
           return `<div class="bg-slate-950/70 border border-white/10 rounded-xl p-3 text-xs space-y-1.5">
             <div class="flex items-center justify-between gap-2">
               <span class="font-bold text-white">
                 <span class="${sideCls}">${esc(p.side)}</span>
                 ${esc(p.symbol)}
-                <span class="text-[10px] font-medium text-slate-400">${esc(p.leverage || 1)}x</span>
+                <span class="text-[10px] font-medium text-slate-400">${esc(badgeTxt)}</span>
               </span>
-              <span class="${pnlCls}">${formatSignedUsd(calc.netPnl)}</span>
+              <span class="${pnlCls}">${formatSignedUsd(shownPnl)}</span>
             </div>
             <div class="flex items-center justify-between gap-2 text-[11px] text-slate-400 tabular-nums">
               <span>Entry: $${(Number(p.entryPrice) || 0).toFixed(prec)} • Mark: $${mark.toFixed(prec)}</span>
               <button type="button" data-close-pos="${esc(p.id)}" class="px-2.5 py-1 bg-white/10 hover:bg-white/20 text-white rounded-lg font-semibold transition">Close</button>
             </div>
             <div class="text-[10px] text-slate-500 flex items-center justify-between tabular-nums">
-              <span>Size: $${(Number(p.amountUsdt) || 0).toFixed(0)} • Cost: -$${calc.totalCosts.toFixed(2)}</span>
+              <span>${metaLine}</span>
               <span>${esc(p.time || '')}</span>
             </div>
           </div>`;
@@ -1548,14 +1686,13 @@ if __name__ == "__main__":
     updateNavLiveDot();
   }
 
-  // --- NATIVE <dialog> EXCHANGE API MODAL ---
+  // --- NATIVE <dialog> EXCHANGE BRIDGE MODAL ---
   function renderApiDialog() {
     const tabWrap = document.getElementById('trApiTabs');
     if (tabWrap) {
       const tabs = [
-        { id: 'binance', label: 'Binance' },
-        { id: 'bitget', label: 'Bitget' },
-        { id: 'bridge', label: 'Kode Bridge Python' },
+        { id: 'bitget', label: 'Bitget Bridge' },
+        { id: 'bridge', label: 'Setup Termux / VPS' },
       ];
       tabWrap.innerHTML = tabs
         .map((t) => {
@@ -1582,36 +1719,20 @@ if __name__ == "__main__":
     const liveFields = document.getElementById('trLiveBridgeFields');
     if (liveFields) liveFields.classList.toggle('hidden', execMode !== 'LIVE');
 
+    const marketEl = document.getElementById('trMarketType');
+    if (marketEl && document.activeElement !== marketEl) marketEl.value = marketType;
+
     const urlEl = document.getElementById('trBridgeUrl');
     if (urlEl && document.activeElement !== urlEl) urlEl.value = bridgeUrl;
 
+    const tokenEl = document.getElementById('trBridgeToken');
+    if (tokenEl) {
+      tokenEl.type = showBridgeToken ? 'text' : 'password';
+      if (document.activeElement !== tokenEl) tokenEl.value = bridgeToken;
+    }
+
     const syncEl = document.getElementById('trAutoSyncWallet');
     if (syncEl) syncEl.checked = Boolean(pState.autoSyncWallet);
-
-    const keyLbl = document.getElementById('trApiKeyLabel');
-    if (keyLbl) keyLbl.textContent = apiTab === 'bitget' ? 'Bitget API Key' : 'Binance API Key';
-
-    const keyEl = document.getElementById('trApiKeyInput');
-    if (keyEl && document.activeElement !== keyEl) {
-      keyEl.value = apiTab === 'bitget' ? bitgetKey : binanceKey;
-    }
-
-    const secEl = document.getElementById('trApiSecretInput');
-    if (secEl) {
-      secEl.type = showSecret ? 'text' : 'password';
-      if (document.activeElement !== secEl) {
-        secEl.value = apiTab === 'bitget' ? bitgetSecret : binanceSecret;
-      }
-    }
-
-    const passWrap = document.getElementById('trBitgetPassWrap');
-    if (passWrap) passWrap.classList.toggle('hidden', apiTab !== 'bitget');
-
-    const passEl = document.getElementById('trBitgetPassInput');
-    if (passEl) {
-      passEl.type = showSecret ? 'text' : 'password';
-      if (document.activeElement !== passEl) passEl.value = bitgetPass;
-    }
   }
 
   function openApiDialog() {
@@ -1636,57 +1757,99 @@ if __name__ == "__main__":
   }
 
   async function handleConnectExchange() {
-    safeSet('bridge_url', bridgeUrl);
-    if (execMode === 'PAPER') {
+    const modeEl = document.getElementById('trExecMode');
+    const targetMode = modeEl && modeEl.value === 'LIVE' ? 'LIVE' : 'PAPER';
+
+    safeSet('bridge_url', bridgeUrl.trim());
+    safeSet('bridge_auth_token', bridgeToken.trim());
+    safeSet('bridge_market_type', marketType);
+
+    if (targetMode === 'PAPER') {
+      stopAgentLoop();
+      execMode = 'PAPER';
       exchangeStatus = 'PAPER';
       exchangeBalance = null;
+      bridgeCaps = null;
       stopWalletTimer();
+      const h = host();
+      if (h && typeof h.getTradingState === 'function') {
+        pState = sanitizePersistentState(h.getTradingState());
+      }
       addLog('INFO', 'Mode Paper Trading aktif (Simulasi aman).');
       toast('Mode Paper Trading aktif');
-      renderHeaderStatus();
-      renderStats();
+      renderAllTrading();
       closeApiDialog();
       return;
     }
 
     if (!isValidHttpUrl(bridgeUrl)) {
-      addLog('ERROR', 'Masukkan URL Backend Bridge yang valid (http:// atau https://).');
-      toast('URL Backend Bridge harus diawali http:// atau https://', 'error');
+      addLog('ERROR', 'Masukkan URL Backend Bridge yang valid (https:// atau http://).');
+      toast('URL Backend Bridge harus diawali https:// atau http://', 'error');
+      return;
+    }
+
+    if (!bridgeToken.trim()) {
+      addLog('ERROR', 'Masukkan BRIDGE_AUTH_TOKEN dari server bridge kamu.');
+      toast('BRIDGE_AUTH_TOKEN wajib diisi', 'error');
       return;
     }
 
     try {
       const baseUrl = bridgeUrl.trim().replace(/\/$/, '');
-      const res = await fetch(`${baseUrl}/api/status`);
-      const data = await res.json();
-      if (data && data.ok) {
-        exchangeStatus = apiTab === 'bitget' ? 'BITGET_LIVE' : 'BINANCE_LIVE';
-        exchangeBalance = typeof data.balance_usdt === 'number' ? data.balance_usdt : 0;
-        addLog('BUY', `Terhubung ke Bridge ${apiTab.toUpperCase()} Live!`);
-        toast(`Terhubung ke ${apiTab.toUpperCase()} Bridge Live`);
-        restartWalletTimer();
-        syncWalletFromBridge();
-        renderHeaderStatus();
-        renderStats();
-        closeApiDialog();
-      } else {
-        throw new Error('Bridge merespons gagal');
+      const res = await fetch(`${baseUrl}/api/status?market=${encodeURIComponent(marketType)}`, {
+        headers: bridgeHeaders(false),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        addLog('ERROR', 'Token ditolak oleh Bridge (401 Unauthorized).');
+        toast('Bridge Auth Token salah', 'error');
+        return;
       }
+      if (!res.ok || !data.ok) {
+        const msg = (data && data.error) || `HTTP ${res.status}`;
+        throw new Error(msg);
+      }
+      execMode = 'LIVE';
+      exchangeStatus = 'BITGET_LIVE';
+      exchangeBalance = typeof data.balance_usdt === 'number' ? data.balance_usdt : 0;
+      bridgeCaps = {
+        maxOrderUsdt: data.max_order_usdt,
+        maxLeverage: data.max_leverage,
+        paperTrading: Boolean(data.paper_trading),
+        dryRun: Boolean(data.dry_run),
+        posMode: data.pos_mode || '',
+      };
+      addLog(
+        'BUY',
+        `Terhubung ke Bitget Live (${data.market || marketType})! Saldo: $${exchangeBalance.toFixed(2)} | Max Order: $${data.max_order_usdt ?? '-'} | Max Lev: ${data.max_leverage ?? '-'}x${data.dry_run ? ' [DRY RUN]' : ''}${data.paper_trading ? ' [DEMO]' : ''}`
+      );
+      toast(`Terhubung ke Bitget Live (${data.market || marketType})`);
+      restartWalletTimer();
+      await syncWalletFromBridge();
+      renderHeaderStatus();
+      renderStats();
+      closeApiDialog();
     } catch (err) {
-      addLog('ERROR', `Gagal tes koneksi Bridge: ${err && err.message ? err.message : String(err)}`);
-      toast('Gagal terhubung ke Backend Bridge', 'error');
+      const msg = err && err.message ? err.message : String(err);
+      addLog('ERROR', `Gagal tes koneksi Bridge: ${msg}`);
+      toast(`Gagal terhubung: ${msg}`, 'error');
     }
   }
 
   function handleDisconnectExchange() {
+    stopAgentLoop();
     execMode = 'PAPER';
     exchangeStatus = 'PAPER';
     exchangeBalance = null;
+    bridgeCaps = null;
     stopWalletTimer();
-    addLog('INFO', 'Koneksi Bridge diputuskan. Kembali ke Paper Trading.');
+    const h = host();
+    if (h && typeof h.getTradingState === 'function') {
+      pState = sanitizePersistentState(h.getTradingState());
+    }
+    addLog('INFO', 'Koneksi Bitget Bridge diputuskan. Kembali ke Paper Trading.');
     toast('Kembali ke mode Paper Trading', 'info');
-    renderHeaderStatus();
-    renderStats();
+    renderAllTrading();
     closeApiDialog();
   }
 
@@ -1710,8 +1873,8 @@ if __name__ == "__main__":
     bindClick('trConnectExchangeBtn', handleConnectExchange);
     bindClick('trDisconnectExchangeBtn', handleDisconnectExchange);
 
-    bindClick('trToggleSecretBtn', () => {
-      showSecret = !showSecret;
+    bindClick('trToggleBridgeTokenBtn', () => {
+      showBridgeToken = !showBridgeToken;
       renderApiDialog();
     });
 
@@ -1724,7 +1887,7 @@ if __name__ == "__main__":
     bindClick('trCopyBridgeBtn', async () => {
       try {
         await navigator.clipboard.writeText(PYTHON_BRIDGE_CODE);
-        toast('Kode Bridge Python disalin ke clipboard');
+        toast('Perintah setup Bridge disalin ke clipboard');
       } catch {
         toast('Gagal menyalin otomatis. Pilih dan salin manual dari kotak kode.', 'info');
       }
@@ -1920,14 +2083,24 @@ if __name__ == "__main__":
       if (rightTab === 'positions') renderRightPanel();
     });
 
-    // API Modal inputs (kept in localStorage/memory ONLY, never in Firestore!)
+    // Bridge Modal inputs (kept in localStorage ONLY, never in Firestore!)
     const execModeEl = document.getElementById('trExecMode');
     if (execModeEl) {
       execModeEl.addEventListener('change', () => {
-        execMode = execModeEl.value === 'LIVE' ? 'LIVE' : 'PAPER';
-        restartWalletTimer();
-        renderApiDialog();
-        renderStats();
+        const liveFields = document.getElementById('trLiveBridgeFields');
+        if (liveFields) liveFields.classList.toggle('hidden', execModeEl.value !== 'LIVE');
+      });
+    }
+
+    const marketEl = document.getElementById('trMarketType');
+    if (marketEl) {
+      marketEl.addEventListener('change', () => {
+        marketType = marketEl.value === 'SPOT' ? 'SPOT' : 'USDT-FUTURES';
+        safeSet('bridge_market_type', marketType);
+        if (execMode === 'LIVE' && exchangeStatus === 'BITGET_LIVE') {
+          syncWalletFromBridge();
+          renderHeaderStatus();
+        }
       });
     }
 
@@ -1938,35 +2111,19 @@ if __name__ == "__main__":
       });
     }
 
+    const bridgeTokenEl = document.getElementById('trBridgeToken');
+    if (bridgeTokenEl) {
+      bridgeTokenEl.addEventListener('input', () => {
+        bridgeToken = bridgeTokenEl.value;
+      });
+    }
+
     const autoSyncEl = document.getElementById('trAutoSyncWallet');
     if (autoSyncEl) {
       autoSyncEl.addEventListener('change', () => {
         pState.autoSyncWallet = Boolean(autoSyncEl.checked);
         persistState();
         restartWalletTimer();
-      });
-    }
-
-    const apiKeyEl = document.getElementById('trApiKeyInput');
-    if (apiKeyEl) {
-      apiKeyEl.addEventListener('input', () => {
-        if (apiTab === 'bitget') bitgetKey = apiKeyEl.value;
-        else binanceKey = apiKeyEl.value;
-      });
-    }
-
-    const apiSecEl = document.getElementById('trApiSecretInput');
-    if (apiSecEl) {
-      apiSecEl.addEventListener('input', () => {
-        if (apiTab === 'bitget') bitgetSecret = apiSecEl.value;
-        else binanceSecret = apiSecEl.value;
-      });
-    }
-
-    const bitgetPassEl = document.getElementById('trBitgetPassInput');
-    if (bitgetPassEl) {
-      bitgetPassEl.addEventListener('input', () => {
-        bitgetPass = bitgetPassEl.value;
       });
     }
   }
