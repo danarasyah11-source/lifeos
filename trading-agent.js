@@ -3,10 +3,10 @@
 
   // --- PAIRS & TIMEFRAMES ---
   const PAIRS = [
-    { symbol: 'BTCUSDT', label: 'BTC/USDT', base: 'BTC', defaultPrice: 94200, precision: 2 },
-    { symbol: 'ETHUSDT', label: 'ETH/USDT', base: 'ETH', defaultPrice: 3350, precision: 2 },
-    { symbol: 'SOLUSDT', label: 'SOL/USDT', base: 'SOL', defaultPrice: 192.5, precision: 2 },
-    { symbol: 'BNBUSDT', label: 'BNB/USDT', base: 'BNB', defaultPrice: 685.4, precision: 2 },
+    { symbol: 'BTCUSDT', label: 'BTC/USDT', base: 'BTC', defaultPrice: 0, precision: 2 },
+    { symbol: 'ETHUSDT', label: 'ETH/USDT', base: 'ETH', defaultPrice: 0, precision: 2 },
+    { symbol: 'SOLUSDT', label: 'SOL/USDT', base: 'SOL', defaultPrice: 0, precision: 2 },
+    { symbol: 'BNBUSDT', label: 'BNB/USDT', base: 'BNB', defaultPrice: 0, precision: 2 },
   ];
 
   const TIMEFRAMES = ['1m', '5m', '15m', '1h'];
@@ -38,16 +38,15 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
 # 6. Buka HTTPS tunnel (Cloudflare Tunnel) agar bisa diakses dari https://life.btcm.my.id
 # cloudflared tunnel --url http://127.0.0.1:5000`;
 
-  const MOCK_TICKERS = [
-    { symbol: 'SUIUSDT', lastPrice: '4.62', priceChangePercent: '14.2', quoteVolume: '420000000' },
-    { symbol: 'AVAXUSDT', lastPrice: '41.8', priceChangePercent: '9.8', quoteVolume: '180000000' },
-    { symbol: 'LINKUSDT', lastPrice: '23.4', priceChangePercent: '6.4', quoteVolume: '140000000' },
-    { symbol: 'SOLUSDT', lastPrice: '192.5', priceChangePercent: '4.9', quoteVolume: '950000000' },
-    { symbol: 'BTCUSDT', lastPrice: '94200', priceChangePercent: '2.1', quoteVolume: '3100000000' },
-    { symbol: 'DOGEUSDT', lastPrice: '0.33', priceChangePercent: '-5.8', quoteVolume: '520000000' },
-    { symbol: 'APTUSDT', lastPrice: '9.12', priceChangePercent: '-8.4', quoteVolume: '95000000' },
-    { symbol: 'NEARUSDT', lastPrice: '5.44', priceChangePercent: '-11.6', quoteVolume: '120000000' },
-  ];
+  const BITGET_REST_BASE = 'https://api.bitget.com';
+  const BITGET_WS_PUBLIC_URL = 'wss://ws.bitget.com/v2/ws/public';
+  const BITGET_SPOT_GRANULARITY = { '1m': '1min', '5m': '5min', '15m': '15min', '1h': '1h' };
+  const BITGET_FUTURES_GRANULARITY = { '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1H' };
+  const BITGET_WS_CANDLE_CHANNEL = { '1m': 'candle1m', '5m': 'candle5m', '15m': 'candle15m', '1h': 'candle1H' };
+  const WS_PING_INTERVAL_MS = 25000;
+  const WS_STALE_TIMEOUT_MS = 60000;
+  const WS_RECONNECT_MAX_MS = 15000;
+  const REST_POLL_FALLBACK_MS = 5000;
 
   // --- SAFE LOCAL STORAGE (ONLY FOR NON-CLOUD KEYS: groq_api_key, bridge_url) ---
   function safeGet(key, fallback) {
@@ -192,16 +191,24 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
     return { grossPnl, entryFee, exitFee, slippageCost, fundingCost, totalCosts, netPnl };
   }
 
-  // --- SCREENER TOP GAINER & LOSER ---
+  // --- SCREENER TOP GAINER & LOSER (BITGET V2) ---
   function pickCandidates(tickers24h) {
     const usdtPairs = (Array.isArray(tickers24h) ? tickers24h : [])
-      .filter((t) => t && t.symbol && t.symbol.endsWith('USDT') && parseFloat(t.quoteVolume || 0) > 5_000_000)
-      .map((t) => ({
-        symbol: t.symbol,
-        price: parseFloat(t.lastPrice || 0),
-        changePct: parseFloat(t.priceChangePercent || 0),
-        volumeUsdt: parseFloat(t.quoteVolume || 0),
-      }));
+      .filter((t) => {
+        if (!t || !t.symbol || !String(t.symbol).endsWith('USDT')) return false;
+        const vol = parseFloat(t.usdtVolume || t.quoteVolume || 0);
+        const price = parseFloat(t.lastPr || 0);
+        return Number.isFinite(vol) && vol > 5_000_000 && Number.isFinite(price) && price > 0;
+      })
+      .map((t) => {
+        const rawChange = parseFloat(t.change24h || 0);
+        return {
+          symbol: String(t.symbol).toUpperCase(),
+          price: parseFloat(t.lastPr || 0),
+          changePct: Number.isFinite(rawChange) ? rawChange * 100 : 0,
+          volumeUsdt: parseFloat(t.usdtVolume || t.quoteVolume || 0),
+        };
+      });
 
     const sorted = [...usdtPairs].sort((a, b) => b.changePct - a.changePct);
     const topGainers = sorted.slice(0, 5);
@@ -253,7 +260,7 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
           symbol: String(raw.selectedPair.symbol).toUpperCase(),
           label: String(raw.selectedPair.label || raw.selectedPair.symbol.replace('USDT', '') + '/USDT'),
           base: String(raw.selectedPair.base || raw.selectedPair.symbol.replace('USDT', '')),
-          defaultPrice: Number(raw.selectedPair.defaultPrice) > 0 ? Number(raw.selectedPair.defaultPrice) : 100,
+          defaultPrice: Number(raw.selectedPair.defaultPrice) > 0 ? Number(raw.selectedPair.defaultPrice) : 0,
           precision: Number.isInteger(raw.selectedPair.precision) ? raw.selectedPair.precision : 2,
         }
       : def.selectedPair;
@@ -281,14 +288,11 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
   let pState = defaultPersistentState();
 
   const priceMap = {};
-  PAIRS.forEach((p) => {
-    priceMap[p.symbol] = p.defaultPrice;
-  });
 
   // Ephemeral runtime state (not synced to Firestore)
   let candles = [];
-  let livePrice = pState.selectedPair.defaultPrice;
-  let feedMode = 'IDLE'; // IDLE | CONNECTING | LIVE | SIMULATED
+  let livePrice = 0;
+  let feedMode = 'IDLE'; // IDLE | CONNECTING | LIVE | RECONNECTING | DISCONNECTED
   let agentActive = false;
   let signals = [];
   let screener = { topGainers: [], topLosers: [] };
@@ -298,7 +302,7 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
       id: Date.now(),
       time: new Date().toLocaleTimeString('id-ID'),
       type: 'INFO',
-      text: 'Terminal siap. Buka tab Trading AI untuk memindai harga & screener.',
+      text: 'Terminal siap. Buka tab Trading AI untuk menghubungkan stream Bitget Live.',
     },
   ];
 
@@ -325,7 +329,11 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
   let isTabActive = false;
   let hasStartedFeed = false;
   let ws = null;
-  let simTimer = null;
+  let wsPingTimer = null;
+  let wsReconnectTimer = null;
+  let wsReconnectAttempts = 0;
+  let wsLastMsgTs = 0;
+  let restPollTimer = null;
   let screenerTimer = null;
   let agentTimer = null;
   let walletTimer = null;
@@ -416,48 +424,130 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
     }, 0);
   }
 
-  function createSeedCandles(basePrice, count) {
-    const n = count || 60;
-    const now = Math.floor(Date.now() / 1000);
-    const list = [];
-    let p = Number(basePrice) > 0 ? Number(basePrice) : 100;
-    for (let i = n; i > 0; i--) {
-      const change = (Math.random() - 0.495) * p * 0.004;
-      const open = p;
-      const close = Math.max(0.0001, p + change);
-      const high = Math.max(open, close) + Math.random() * p * 0.0015;
-      const low = Math.min(open, close) - Math.random() * p * 0.0015;
-      list.push({ time: now - i * 60, open, high, low, close });
-      p = close;
-    }
-    return list;
+  // --- BITGET V2 MARKET DATA, WEBSOCKET & SCREENER (NO SIMULATION) ---
+  let screenerErrorLogged = false;
+
+  function getBitgetInstType() {
+    return marketType === 'SPOT' ? 'SPOT' : 'USDT-FUTURES';
   }
 
-  // --- MARKET DATA, WEBSOCKET & SCREENER ---
+  function getBitgetRestGranularity(tf, instType) {
+    const map = instType === 'SPOT' ? BITGET_SPOT_GRANULARITY : BITGET_FUTURES_GRANULARITY;
+    return map[tf] || (instType === 'SPOT' ? '5min' : '5m');
+  }
+
+  function getBitgetWsCandleChannel(tf) {
+    return BITGET_WS_CANDLE_CHANNEL[tf] || 'candle5m';
+  }
+
+  function parseBitgetCandleRow(row) {
+    if (!Array.isArray(row) || row.length < 5) return null;
+    const tsMs = Number(row[0]);
+    const open = parseFloat(row[1]);
+    const high = parseFloat(row[2]);
+    const low = parseFloat(row[3]);
+    const close = parseFloat(row[4]);
+    if (
+      !Number.isFinite(tsMs) ||
+      tsMs <= 0 ||
+      !Number.isFinite(open) ||
+      open <= 0 ||
+      !Number.isFinite(high) ||
+      high <= 0 ||
+      !Number.isFinite(low) ||
+      low <= 0 ||
+      !Number.isFinite(close) ||
+      close <= 0
+    ) {
+      return null;
+    }
+    return {
+      time: Math.floor(tsMs / 1000),
+      open,
+      high,
+      low,
+      close,
+    };
+  }
+
+  function parseBitgetCandles(rows) {
+    if (!Array.isArray(rows)) return [];
+    const byTime = new Map();
+    rows.forEach((row) => {
+      const parsed = parseBitgetCandleRow(row);
+      if (parsed) byTime.set(parsed.time, parsed);
+    });
+    return Array.from(byTime.values())
+      .sort((a, b) => a.time - b.time)
+      .slice(-60);
+  }
+
+  function upsertBitgetCandles(rows, symbol) {
+    const incoming = parseBitgetCandles(rows);
+    if (incoming.length === 0) return;
+    const byTime = new Map();
+    candles.forEach((c) => byTime.set(c.time, c));
+    incoming.forEach((c) => byTime.set(c.time, c));
+    candles = Array.from(byTime.values())
+      .sort((a, b) => a.time - b.time)
+      .slice(-60);
+
+    const newestIncoming = incoming[incoming.length - 1];
+    const newestOverall = candles[candles.length - 1];
+    if (newestOverall && newestIncoming.time >= newestOverall.time) {
+      livePrice = newestOverall.close;
+      priceMap[symbol] = livePrice;
+      checkAutoSlTp();
+    }
+    scheduleThrottledTickRender();
+  }
+
+  async function fetchBitgetCandles(symbol, tf, instType) {
+    const granularity = getBitgetRestGranularity(tf, instType);
+    const url =
+      instType === 'SPOT'
+        ? `${BITGET_REST_BASE}/api/v2/spot/market/candles?symbol=${encodeURIComponent(symbol)}&granularity=${encodeURIComponent(granularity)}&limit=60`
+        : `${BITGET_REST_BASE}/api/v2/mix/market/candles?symbol=${encodeURIComponent(symbol)}&productType=USDT-FUTURES&granularity=${encodeURIComponent(granularity)}&limit=60`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const json = await res.json();
+    if (!json || json.code !== '00000' || !Array.isArray(json.data)) {
+      throw new Error((json && json.msg) || 'Respons candle Bitget tidak valid');
+    }
+    const parsed = parseBitgetCandles(json.data);
+    if (parsed.length < 2) throw new Error('Data candle Bitget kosong');
+    return parsed;
+  }
+
   async function refreshScreener() {
+    const instType = getBitgetInstType();
+    const url =
+      instType === 'SPOT'
+        ? `${BITGET_REST_BASE}/api/v2/spot/market/tickers`
+        : `${BITGET_REST_BASE}/api/v2/mix/market/tickers?productType=USDT-FUTURES`;
     try {
-      const res = await fetch('https://api.binance.com/api/v3/ticker/24hr');
+      const res = await fetch(url);
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      const data = await res.json();
-      if (Array.isArray(data)) {
-        data.forEach((t) => {
-          if (t && t.symbol && t.symbol.endsWith('USDT')) {
-            const p = parseFloat(t.lastPrice);
-            if (Number.isFinite(p) && p > 0) {
-              priceMap[t.symbol] = p;
-            }
-          }
-        });
+      const json = await res.json();
+      if (!json || json.code !== '00000' || !Array.isArray(json.data)) {
+        throw new Error((json && json.msg) || 'Respons ticker Bitget tidak valid');
       }
-      screener = pickCandidates(data);
-    } catch {
-      MOCK_TICKERS.forEach((t) => {
-        const p = parseFloat(t.lastPrice);
-        if (Number.isFinite(p) && p > 0 && !(priceMap[t.symbol] > 0)) {
-          priceMap[t.symbol] = p;
+      json.data.forEach((t) => {
+        if (t && t.symbol && String(t.symbol).endsWith('USDT')) {
+          const p = parseFloat(t.lastPr);
+          if (Number.isFinite(p) && p > 0) {
+            priceMap[String(t.symbol).toUpperCase()] = p;
+          }
         }
       });
-      screener = pickCandidates(MOCK_TICKERS);
+      screener = pickCandidates(json.data);
+      screenerErrorLogged = false;
+    } catch (err) {
+      if (!screenerErrorLogged) {
+        screenerErrorLogged = true;
+        const msg = err && err.message ? err.message : String(err);
+        addLog('WARN', `Gagal memuat screener Bitget (${msg}). Data simulasi dinonaktifkan.`);
+      }
     }
 
     if (pState.positions.length > 0) {
@@ -471,26 +561,73 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
     }
   }
 
-  function closeWs() {
-    if (ws) {
-      try {
-        ws.onopen = null;
-        ws.onmessage = null;
-        ws.onerror = null;
-        ws.onclose = null;
-        ws.close();
-      } catch {
-        // ignore
-      }
-      ws = null;
+  function stopWsPing() {
+    if (wsPingTimer) {
+      clearInterval(wsPingTimer);
+      wsPingTimer = null;
     }
   }
 
-  function stopSimTimer() {
-    if (simTimer) {
-      clearInterval(simTimer);
-      simTimer = null;
+  function stopWsReconnect() {
+    if (wsReconnectTimer) {
+      clearTimeout(wsReconnectTimer);
+      wsReconnectTimer = null;
     }
+  }
+
+  function stopRestPollTimer() {
+    if (restPollTimer) {
+      clearInterval(restPollTimer);
+      restPollTimer = null;
+    }
+  }
+
+  function closeWs() {
+    stopWsPing();
+    stopWsReconnect();
+    if (ws) {
+      const socket = ws;
+      ws = null;
+      try {
+        socket.onopen = null;
+        socket.onmessage = null;
+        socket.onerror = null;
+        socket.onclose = null;
+        socket.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  function startRestPollTimer(token, pair, tf, instType) {
+    if (restPollTimer) return;
+    restPollTimer = setInterval(async () => {
+      if (token !== feedToken || !hasStartedFeed) {
+        stopRestPollTimer();
+        return;
+      }
+      try {
+        const fetched = await fetchBitgetCandles(pair.symbol, tf, instType);
+        if (token !== feedToken) return;
+        candles = fetched;
+        const last = fetched[fetched.length - 1];
+        livePrice = last.close;
+        priceMap[pair.symbol] = livePrice;
+        checkAutoSlTp();
+        if (isTabActive) {
+          renderStats();
+          renderChart();
+          renderHeaderStatus();
+          if (rightTab === 'positions') renderRightPanel();
+        }
+      } catch {
+        if (token === feedToken && feedMode !== 'LIVE' && feedMode !== 'RECONNECTING') {
+          feedMode = 'DISCONNECTED';
+          if (isTabActive) renderHeaderStatus();
+        }
+      }
+    }, REST_POLL_FALLBACK_MS);
   }
 
   function startScreenerTimer() {
@@ -571,117 +708,194 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
     scheduleThrottledTickRender();
   }
 
-  function startSimInterval(token) {
-    stopSimTimer();
-    simTimer = setInterval(() => {
-      if (token !== feedToken) return;
-      if (feedMode !== 'SIMULATED') return;
-      if (candles.length === 0) return;
+  function scheduleWsReconnect(token, pair, tf, instType) {
+    if (token !== feedToken || !hasStartedFeed) return;
+    if (wsReconnectTimer) return;
+    const baseDelay = Math.min(WS_RECONNECT_MAX_MS, 1000 * Math.pow(2, wsReconnectAttempts));
+    const jitter = Math.floor(Math.random() * 500);
+    const delay = baseDelay + jitter;
+    wsReconnectAttempts = Math.min(wsReconnectAttempts + 1, 8);
+    wsReconnectTimer = setTimeout(() => {
+      wsReconnectTimer = null;
+      if (token !== feedToken || !hasStartedFeed) return;
+      connectBitgetWs(token, pair, tf, instType);
+    }, delay);
+  }
 
-      // Step active pair candle
-      const last = candles[candles.length - 1];
-      const delta = (Math.random() - 0.5) * last.close * 0.0025;
-      const nextPrice = Math.max(0.0001, last.close + delta);
-      last.close = nextPrice;
-      last.high = Math.max(last.high, nextPrice);
-      last.low = Math.min(last.low, nextPrice);
-      livePrice = nextPrice;
-      priceMap[pState.selectedPair.symbol] = nextPrice;
-
-      // Gently step any open positions on other pairs so mark-to-market stays alive in simulation
-      const seenSymbols = new Set([pState.selectedPair.symbol]);
-      pState.positions.forEach((pos) => {
-        const sym = String(pos.rawSymbol || '').toUpperCase();
-        if (!sym || seenSymbols.has(sym)) return;
-        seenSymbols.add(sym);
-        const cur = Number(priceMap[sym]) || Number(pos.entryPrice) || 100;
-        const d = (Math.random() - 0.5) * cur * 0.0022;
-        priceMap[sym] = Math.max(0.0001, cur + d);
-      });
-
-      checkAutoSlTp();
-      if (isTabActive) {
-        renderStats();
-        renderChart();
-        renderHeaderStatus();
-        if (rightTab === 'positions') renderRightPanel();
+  function connectBitgetWs(token, pair, tf, instType) {
+    stopWsPing();
+    stopWsReconnect();
+    if (ws) {
+      const prev = ws;
+      ws = null;
+      try {
+        prev.onopen = null;
+        prev.onmessage = null;
+        prev.onerror = null;
+        prev.onclose = null;
+        prev.close();
+      } catch {
+        // ignore
       }
-    }, 2000);
+    }
+
+    const candleChannel = getBitgetWsCandleChannel(tf);
+    let socket;
+    try {
+      socket = new WebSocket(BITGET_WS_PUBLIC_URL);
+    } catch (err) {
+      if (token !== feedToken) return;
+      feedMode = 'DISCONNECTED';
+      const msg = err && err.message ? err.message : String(err);
+      addLog('WARN', `Gagal membuka WebSocket Bitget (${msg}). Mencoba reconnect...`);
+      startRestPollTimer(token, pair, tf, instType);
+      scheduleWsReconnect(token, pair, tf, instType);
+      if (isTabActive) renderHeaderStatus();
+      return;
+    }
+
+    ws = socket;
+    wsLastMsgTs = Date.now();
+
+    socket.onopen = () => {
+      if (token !== feedToken) {
+        try { socket.close(); } catch { /* ignore */ }
+        return;
+      }
+      wsLastMsgTs = Date.now();
+      const wasReconnecting = feedMode === 'RECONNECTING' || feedMode === 'DISCONNECTED';
+      wsReconnectAttempts = 0;
+      stopRestPollTimer();
+      feedMode = 'LIVE';
+
+      const subPayload = {
+        op: 'subscribe',
+        args: [
+          { instType, channel: 'ticker', instId: pair.symbol },
+          { instType, channel: candleChannel, instId: pair.symbol },
+        ],
+      };
+      try {
+        socket.send(JSON.stringify(subPayload));
+      } catch {
+        try { socket.close(); } catch { /* ignore */ }
+        return;
+      }
+
+      addLog(
+        'INFO',
+        wasReconnecting
+          ? `Bitget WebSocket tersambung kembali (${pair.label} • ${instType} • ${tf}).`
+          : `Terhubung ke Bitget Live WebSocket (${pair.label} • ${instType} • ${tf}).`
+      );
+      if (isTabActive) renderHeaderStatus();
+
+      stopWsPing();
+      wsPingTimer = setInterval(() => {
+        if (token !== feedToken || ws !== socket) {
+          stopWsPing();
+          return;
+        }
+        if (Date.now() - wsLastMsgTs > WS_STALE_TIMEOUT_MS) {
+          try { socket.close(); } catch { /* ignore */ }
+          return;
+        }
+        if (socket.readyState === WebSocket.OPEN) {
+          try {
+            socket.send('ping');
+          } catch {
+            try { socket.close(); } catch { /* ignore */ }
+          }
+        }
+      }, WS_PING_INTERVAL_MS);
+    };
+
+    socket.onmessage = (evt) => {
+      if (token !== feedToken) return;
+      wsLastMsgTs = Date.now();
+      if (evt.data === 'pong') return;
+      try {
+        const msg = JSON.parse(evt.data);
+        if (msg && msg.event === 'error') {
+          addLog('WARN', `Bitget WS error (${msg.code || '-'}): ${msg.msg || 'Unknown'}`);
+          return;
+        }
+        const channel = msg && msg.arg && msg.arg.channel;
+        if (channel === 'ticker' && Array.isArray(msg.data) && msg.data.length > 0) {
+          const item = msg.data[0];
+          const price = parseFloat((item && (item.lastPr || item.markPrice)) || 0);
+          if (Number.isFinite(price) && price > 0) {
+            if (feedMode !== 'LIVE') {
+              feedMode = 'LIVE';
+              stopRestPollTimer();
+            }
+            onPriceTick(price);
+          }
+        } else if (channel === candleChannel && Array.isArray(msg.data) && msg.data.length > 0) {
+          if (feedMode !== 'LIVE') {
+            feedMode = 'LIVE';
+            stopRestPollTimer();
+          }
+          upsertBitgetCandles(msg.data, pair.symbol);
+        }
+      } catch {
+        // Abaikan error parse frame
+      }
+    };
+
+    socket.onerror = () => {
+      if (token !== feedToken) return;
+      if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+        try { socket.close(); } catch { /* ignore */ }
+      }
+    };
+
+    socket.onclose = () => {
+      stopWsPing();
+      if (ws === socket) ws = null;
+      if (token !== feedToken || !hasStartedFeed) return;
+      const shouldLog = feedMode === 'LIVE' || feedMode === 'CONNECTING';
+      feedMode = 'RECONNECTING';
+      if (shouldLog) {
+        addLog('WARN', `WebSocket Bitget terputus (${pair.label}). Menyambungkan ulang otomatis (tanpa simulasi)...`);
+      }
+      startRestPollTimer(token, pair, tf, instType);
+      scheduleWsReconnect(token, pair, tf, instType);
+      if (isTabActive) renderHeaderStatus();
+    };
   }
 
   async function loadMarketFeed() {
     const token = ++feedToken;
     closeWs();
-    stopSimTimer();
+    stopRestPollTimer();
+    wsReconnectAttempts = 0;
 
     const pair = pState.selectedPair;
     const tf = pState.timeframe;
+    const instType = getBitgetInstType();
+    candles = [];
+    livePrice = Number(priceMap[pair.symbol]) > 0 ? Number(priceMap[pair.symbol]) : 0;
     feedMode = 'CONNECTING';
     if (isTabActive) renderAllTrading();
 
     try {
-      const res = await fetch(
-        `https://api.binance.com/api/v3/klines?symbol=${encodeURIComponent(pair.symbol)}&interval=${encodeURIComponent(tf)}&limit=60`
-      );
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const raw = await res.json();
+      const fetched = await fetchBitgetCandles(pair.symbol, tf, instType);
       if (token !== feedToken) return;
-      if (!Array.isArray(raw) || raw.length < 2) throw new Error('Data kline kosong');
-
-      candles = raw.map((d) => ({
-        time: Math.floor(d[0] / 1000),
-        open: parseFloat(d[1]),
-        high: parseFloat(d[2]),
-        low: parseFloat(d[3]),
-        close: parseFloat(d[4]),
-      }));
-      const last = candles[candles.length - 1].close;
-      livePrice = last;
-      priceMap[pair.symbol] = last;
-      feedMode = 'LIVE';
-      addLog('INFO', `Terhubung ke Binance Live (${pair.label} - ${tf}).`);
-      if (isTabActive) renderAllTrading();
-
-      try {
-        const socket = new WebSocket(
-          `wss://stream.binance.com:9443/ws/${pair.symbol.toLowerCase()}@trade`
-        );
-        ws = socket;
-        socket.onmessage = (evt) => {
-          if (token !== feedToken) return;
-          try {
-            const msg = JSON.parse(evt.data);
-            const price = parseFloat(msg.p);
-            if (!Number.isNaN(price) && price > 0) {
-              onPriceTick(price);
-            }
-          } catch {
-            // Abaikan error parse frame
-          }
-        };
-        socket.onerror = () => {
-          if (token !== feedToken) return;
-          feedMode = 'SIMULATED';
-          addLog('WARN', `WebSocket Binance terputus. Beralih ke simulasi real-time (${pair.label}).`);
-          startSimInterval(token);
-          if (isTabActive) renderHeaderStatus();
-        };
-      } catch {
-        if (token !== feedToken) return;
-        feedMode = 'SIMULATED';
-        startSimInterval(token);
-      }
-    } catch {
-      if (token !== feedToken) return;
-      const seedPrice = priceMap[pair.symbol] || pair.defaultPrice;
-      candles = createSeedCandles(seedPrice, 60);
-      livePrice = candles[candles.length - 1].close;
+      candles = fetched;
+      livePrice = fetched[fetched.length - 1].close;
       priceMap[pair.symbol] = livePrice;
-      feedMode = 'SIMULATED';
-      addLog('WARN', 'Akses langsung ke Binance diblokir jaringan. Beralih ke simulasi real-time.');
-      startSimInterval(token);
+      if (isTabActive) renderAllTrading();
+    } catch (err) {
+      if (token !== feedToken) return;
+      const msg = err && err.message ? err.message : String(err);
+      feedMode = 'RECONNECTING';
+      addLog('WARN', `Gagal memuat histori candle Bitget (${msg}). Mencoba via WebSocket & polling REST Bitget...`);
+      startRestPollTimer(token, pair, tf, instType);
       if (isTabActive) renderAllTrading();
     }
+
+    connectBitgetWs(token, pair, tf, instType);
   }
 
   function ensureMarketStarted() {
@@ -692,9 +906,11 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
       restartWalletTimer();
     } else if (!screenerTimer) {
       startScreenerTimer();
-      if (!ws && !simTimer) {
+      if (!ws && !wsReconnectTimer && !restPollTimer) {
         loadMarketFeed();
       }
+    } else if (!ws && !wsReconnectTimer) {
+      loadMarketFeed();
     }
   }
 
@@ -702,7 +918,7 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
     if (!agentActive && pState.positions.length === 0) {
       feedToken++;
       closeWs();
-      stopSimTimer();
+      stopRestPollTimer();
       stopScreenerTimer();
       stopWalletTimer();
       feedMode = 'IDLE';
@@ -1168,10 +1384,10 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
       symbol: String(pairObj.symbol).toUpperCase(),
       label: String(pairObj.label || pairObj.symbol.replace('USDT', '') + '/USDT'),
       base: String(pairObj.base || pairObj.symbol.replace('USDT', '')),
-      defaultPrice: Number(pairObj.defaultPrice) > 0 ? Number(pairObj.defaultPrice) : 100,
+      defaultPrice: Number(pairObj.defaultPrice) > 0 ? Number(pairObj.defaultPrice) : 0,
       precision: Number.isInteger(pairObj.precision) ? pairObj.precision : getPrecisionForPrice(pairObj.defaultPrice),
     };
-    livePrice = priceMap[pState.selectedPair.symbol] || pState.selectedPair.defaultPrice;
+    livePrice = Number(priceMap[pState.selectedPair.symbol]) > 0 ? Number(priceMap[pState.selectedPair.symbol]) : 0;
     signals = [];
     persistState();
     loadMarketFeed();
@@ -1222,13 +1438,16 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
     if (badge) {
       if (feedMode === 'LIVE') {
         badge.className = 'text-[10px] px-2 py-0.5 rounded-full font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap';
-        badge.textContent = '● BINANCE LIVE';
+        badge.textContent = '● BITGET LIVE';
       } else if (feedMode === 'CONNECTING') {
         badge.className = 'text-[10px] px-2 py-0.5 rounded-full font-semibold bg-sky-500/15 text-sky-300 border border-sky-500/30 whitespace-nowrap';
         badge.textContent = '● CONNECTING';
-      } else if (feedMode === 'SIMULATED') {
+      } else if (feedMode === 'RECONNECTING') {
         badge.className = 'text-[10px] px-2 py-0.5 rounded-full font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30 whitespace-nowrap';
-        badge.textContent = '● SIMULATED';
+        badge.textContent = '● RECONNECTING';
+      } else if (feedMode === 'DISCONNECTED') {
+        badge.className = 'text-[10px] px-2 py-0.5 rounded-full font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30 whitespace-nowrap';
+        badge.textContent = '● BITGET OFFLINE';
       } else {
         badge.className = 'text-[10px] px-2 py-0.5 rounded-full font-semibold bg-slate-500/15 text-slate-300 border border-white/10 whitespace-nowrap';
         badge.textContent = '● STANDBY';
@@ -1275,8 +1494,8 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
     const elPrice = document.getElementById('trKpiLivePrice');
     const elPriceIdr = document.getElementById('trKpiLivePriceIdr');
     if (elPriceLbl) elPriceLbl.textContent = `Harga Live (${pState.selectedPair.base})`;
-    if (elPrice) elPrice.textContent = `$${formatUsd(livePrice, prec)}`;
-    if (elPriceIdr) elPriceIdr.textContent = formatIdrApprox(livePrice);
+    if (elPrice) elPrice.textContent = livePrice > 0 ? `$${formatUsd(livePrice, prec)}` : '—';
+    if (elPriceIdr) elPriceIdr.textContent = livePrice > 0 ? formatIdrApprox(livePrice) : 'Menunggu harga Bitget...';
 
     const elBalLbl = document.getElementById('trKpiBalanceLabel');
     const elBal = document.getElementById('trKpiBalance');
@@ -1349,8 +1568,12 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
     if (!container) return;
 
     if (!candles || candles.length < 2) {
+      const msg =
+        feedMode === 'RECONNECTING' || feedMode === 'DISCONNECTED'
+          ? 'Koneksi Bitget terputus. Menyambungkan ulang (tanpa simulasi)...'
+          : 'Memuat data grafik Bitget...';
       container.innerHTML =
-        '<div class="h-[240px] sm:h-[270px] flex items-center justify-center text-slate-400 text-sm">Memuat data grafik...</div>';
+        `<div class="h-[240px] sm:h-[270px] flex items-center justify-center text-slate-400 text-sm text-center px-4">${esc(msg)}</div>`;
       return;
     }
 
@@ -1981,13 +2204,13 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
         const scanBtn = e.target.closest('[data-refresh-screener]');
         if (scanBtn) {
           refreshScreener();
-          toast('Memindai Gainer/Loser Binance...', 'info');
+          toast('Memindai Gainer/Loser Bitget...', 'info');
           return;
         }
         const openBtn = e.target.closest('[data-open-screener]');
         if (openBtn) {
           const sym = openBtn.dataset.openScreener;
-          const pr = Number(openBtn.dataset.openPrice) || priceMap[sym] || 100;
+          const pr = Number(openBtn.dataset.openPrice) || priceMap[sym] || 0;
           mobileTab = 'chart';
           switchPair({
             symbol: sym,
@@ -2097,6 +2320,10 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
       marketEl.addEventListener('change', () => {
         marketType = marketEl.value === 'SPOT' ? 'SPOT' : 'USDT-FUTURES';
         safeSet('bridge_market_type', marketType);
+        if (hasStartedFeed) {
+          refreshScreener();
+          loadMarketFeed();
+        }
         if (execMode === 'LIVE' && exchangeStatus === 'BITGET_LIVE') {
           syncWalletFromBridge();
           renderHeaderStatus();
@@ -2126,6 +2353,21 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
         restartWalletTimer();
       });
     }
+
+    // Reconnect Bitget WebSocket immediately when returning to tab or network comes back
+    const reconnectIfNeeded = () => {
+      if (!hasStartedFeed) return;
+      const isStale = ws && ws.readyState === WebSocket.OPEN && (Date.now() - wsLastMsgTs > WS_STALE_TIMEOUT_MS);
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING || isStale) {
+        wsReconnectAttempts = 0;
+        connectBitgetWs(feedToken, pState.selectedPair, pState.timeframe, getBitgetInstType());
+        refreshScreener();
+      }
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) reconnectIfNeeded();
+    });
+    window.addEventListener('online', reconnectIfNeeded);
   }
 
   // --- PUBLIC API ---
@@ -2138,7 +2380,7 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
     syncInputsFromState(false);
 
     if (hasStartedFeed && (pState.selectedPair.symbol !== prevSymbol || pState.timeframe !== prevTf)) {
-      livePrice = priceMap[pState.selectedPair.symbol] || pState.selectedPair.defaultPrice;
+      livePrice = Number(priceMap[pState.selectedPair.symbol]) > 0 ? Number(priceMap[pState.selectedPair.symbol]) : 0;
       signals = [];
       loadMarketFeed();
     } else if (isTabActive) {
@@ -2166,7 +2408,7 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
     const h = host();
     if (h && typeof h.getTradingState === 'function') {
       pState = sanitizePersistentState(h.getTradingState());
-      livePrice = priceMap[pState.selectedPair.symbol] || pState.selectedPair.defaultPrice;
+      livePrice = Number(priceMap[pState.selectedPair.symbol]) > 0 ? Number(priceMap[pState.selectedPair.symbol]) : 0;
     }
     bindEvents();
     syncInputsFromState(true);
