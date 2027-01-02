@@ -58,7 +58,13 @@ MAX_ORDER_USDT = float(os.getenv("MAX_ORDER_USDT", "50"))
 MAX_LEVERAGE = int(float(os.getenv("MAX_LEVERAGE", "5")))
 BITGET_PAPER_TRADING = os.getenv("BITGET_PAPER_TRADING", "false").strip().lower() == "true"
 BRIDGE_DRY_RUN = os.getenv("BRIDGE_DRY_RUN", "false").strip().lower() == "true"
-POS_MODE_OVERRIDE = os.getenv("BITGET_POSITION_MODE", "").strip().lower()
+_raw_pos_mode = os.getenv("BITGET_POSITION_MODE", "").strip().lower()
+if _raw_pos_mode in ("hedge", "hedge_mode"):
+    POS_MODE_OVERRIDE = "hedge_mode"
+elif _raw_pos_mode in ("one_way", "one-way", "one_way_mode"):
+    POS_MODE_OVERRIDE = "one_way_mode"
+else:
+    POS_MODE_OVERRIDE = ""
 
 ALLOWED_ORIGINS = [
     o.strip()
@@ -251,7 +257,31 @@ def _format_symbol_label(raw_symbol):
     return raw_symbol
 
 
-def _fetch_futures_state():
+def _fetch_futures_pos_mode(symbol="BTCUSDT"):
+    target_symbol = (symbol or "BTCUSDT").strip().upper()
+    if not SYMBOL_RE.match(target_symbol):
+        target_symbol = "BTCUSDT"
+    try:
+        single_acc = bitget_request(
+            "GET",
+            "/api/v2/mix/account/account",
+            params={
+                "symbol": target_symbol,
+                "productType": "USDT-FUTURES",
+                "marginCoin": "USDT",
+            },
+            auth=True,
+        )
+        if isinstance(single_acc, dict):
+            mode = str(single_acc.get("posMode") or "").strip().lower()
+            if mode in ("hedge_mode", "one_way_mode"):
+                return mode
+    except BitgetError as exc:
+        print(f"[PERINGATAN] Gagal deteksi posMode dari /mix/account/account ({target_symbol}): {exc.message}")
+    return ""
+
+
+def _fetch_futures_state(symbol=None):
     accounts = bitget_request(
         "GET",
         "/api/v2/mix/account/accounts",
@@ -262,7 +292,6 @@ def _fetch_futures_state():
     if not usdt_acc and accounts:
         usdt_acc = accounts[0]
     balance_usdt = float((usdt_acc or {}).get("available") or (usdt_acc or {}).get("usdtEquity") or 0)
-    pos_mode = POS_MODE_OVERRIDE or str((usdt_acc or {}).get("posMode") or "one_way_mode").lower()
 
     raw_positions = bitget_request(
         "GET",
@@ -302,6 +331,12 @@ def _fetch_futures_state():
             "precision": 4 if mark > 0 and mark < 10 else 2,
             "time": time_str,
         })
+
+    # Bitget V2 /mix/account/accounts does NOT include posMode; query single account endpoint.
+    pos_mode = POS_MODE_OVERRIDE or str((usdt_acc or {}).get("posMode") or "").strip().lower()
+    if pos_mode not in ("hedge_mode", "one_way_mode"):
+        probe_symbol = symbol or (positions[0]["rawSymbol"] if positions else "BTCUSDT")
+        pos_mode = _fetch_futures_pos_mode(probe_symbol) or "one_way_mode"
 
     return {
         "balance_usdt": round(balance_usdt, 4),
@@ -364,7 +399,7 @@ def _fetch_spot_state():
 
 def _place_futures_order(symbol, side, amount_usdt, leverage, action, hold_side_req):
     if action == "close":
-        pos_data = _fetch_futures_state()
+        pos_data = _fetch_futures_state(symbol=symbol)
         matches = [p for p in pos_data["positions"] if p["rawSymbol"] == symbol]
         if hold_side_req:
             matches = [p for p in matches if p["holdSide"] == hold_side_req.lower()]
@@ -415,7 +450,7 @@ def _place_futures_order(symbol, side, amount_usdt, leverage, action, hold_side_
             status=400,
         )
 
-    pos_state = _fetch_futures_state()
+    pos_state = _fetch_futures_state(symbol=symbol)
     pos_mode = pos_state["pos_mode"]
 
     contracts = bitget_request(
