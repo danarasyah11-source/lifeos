@@ -73,6 +73,15 @@
     input[type="date"]::-webkit-calendar-picker-indicator {
       filter: invert(0.8);
     }
+    dialog:modal {
+      overscroll-behavior: contain;
+    }
+    dialog::backdrop {
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(6px);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
   </style>
 </head>
 <body class="min-h-screen antialiased selection:bg-violet-500/30 selection:text-violet-100">
@@ -178,6 +187,11 @@
             <i data-lucide="briefcase" class="w-4 h-4"></i>
             <span>Portofolio & Aset</span>
           </button>
+          <button data-tab="trading" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-300 hover:bg-white/5 hover:text-white transition border border-transparent">
+            <i data-lucide="activity" class="w-4 h-4"></i>
+            <span>Trading AI</span>
+            <span id="navTradingLiveDot" class="hidden ml-auto w-2 h-2 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true"></span>
+          </button>
           <button data-tab="growth" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-300 hover:bg-white/5 hover:text-white transition border border-transparent">
             <i data-lucide="target" class="w-4 h-4"></i>
             <span>Target & Skill</span>
@@ -225,6 +239,9 @@
             </button>
             <button onclick="switchTab('journal')" class="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition">
               <i data-lucide="pen-line" class="w-3.5 h-3.5"></i> Jurnal
+            </button>
+            <button onclick="switchTab('trading')" class="px-3.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 text-xs font-semibold flex items-center gap-1.5 transition">
+              <i data-lucide="activity" class="w-3.5 h-3.5"></i> Trading AI
             </button>
           </div>
         </div>
@@ -610,6 +627,170 @@
         </div>
       </section>
 
+      <!-- TAB: TRADING AI AGENT -->
+      <section id="tab-trading" class="tab-pane hidden space-y-6">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-2xl font-extrabold text-white tracking-tight">Trading AI Agent</h2>
+              <span id="trFeedBadge" class="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-slate-500/15 text-slate-300 border border-white/10 whitespace-nowrap">● STANDBY</span>
+            </div>
+            <p id="trPairSubtitle" class="text-sm text-slate-400 mt-0.5">SOL/USDT • RSI(14): <span class="text-cyan-300 font-semibold tabular-nums">50.0</span> • Fee: <span class="text-amber-300 font-semibold tabular-nums">0.1%</span></p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="trResetPaperBtn" class="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 text-xs font-semibold flex items-center gap-1.5 transition" title="Reset simulasi Paper ke $1,000">
+              <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+              <span>Reset Paper ($1,000)</span>
+            </button>
+            <button type="button" id="trApiBtn" class="px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition bg-white/5 border-white/10 text-slate-200 hover:bg-white/10">
+              <i data-lucide="wallet" class="w-3.5 h-3.5"></i>
+              <span id="trApiBtnLabel">Exchange API (Paper)</span>
+            </button>
+            <button type="button" id="trAgentToggleBtn" class="px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition bg-violet-600 hover:bg-violet-500 text-white glow-purple">
+              <i data-lucide="cpu" class="w-3.5 h-3.5"></i>
+              <span id="trAgentToggleLabel">Start AI</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 4 KPI Cards (USD + live IDR equivalent) -->
+        <div class="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+          <div class="glass-card rounded-2xl p-4 space-y-1">
+            <p id="trKpiPriceLabel" class="text-[11px] font-medium text-slate-400">Harga Live (SOL)</p>
+            <p id="trKpiLivePrice" class="text-lg sm:text-xl font-extrabold tabular-nums text-cyan-300">$192.50</p>
+            <p id="trKpiLivePriceIdr" class="text-[11px] text-slate-400 tabular-nums">≈ Rp -</p>
+          </div>
+          <div class="glass-card rounded-2xl p-4 space-y-1">
+            <p id="trKpiBalanceLabel" class="text-[11px] font-medium text-slate-400">Saldo Paper (Net)</p>
+            <p id="trKpiBalance" class="text-lg sm:text-xl font-extrabold tabular-nums text-white">$1,000.00</p>
+            <p id="trKpiBalanceIdr" class="text-[11px] text-slate-400 tabular-nums">≈ Rp -</p>
+          </div>
+          <div class="glass-card rounded-2xl p-4 space-y-1">
+            <p class="text-[11px] font-medium text-slate-400">Unrealized Net PnL</p>
+            <p id="trKpiUnrealized" class="text-lg sm:text-xl font-extrabold tabular-nums text-emerald-400">+$0.00</p>
+            <p id="trKpiUnrealizedIdr" class="text-[11px] text-slate-400 tabular-nums">≈ +Rp 0</p>
+          </div>
+          <div class="glass-card rounded-2xl p-4 space-y-1">
+            <p class="text-[11px] font-medium text-slate-400">Realized Net PnL (Hari Ini)</p>
+            <p id="trKpiRealized" class="text-lg sm:text-xl font-extrabold tabular-nums text-emerald-400">+$0.00</p>
+            <p id="trKpiRealizedIdr" class="text-[11px] text-slate-400 tabular-nums">≈ +Rp 0</p>
+          </div>
+        </div>
+
+        <!-- Mobile Sub-Tabs -->
+        <div id="trMobileTabs" class="md:hidden flex gap-2"></div>
+
+        <!-- Main Grid -->
+        <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">
+          <!-- Left: Chart + Strategy / Risk / Cost Model -->
+          <div id="trChartColumn" class="xl:col-span-2 space-y-4">
+            <div class="glass-card rounded-2xl p-4 sm:p-5 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div id="trPairButtons" class="flex flex-wrap gap-1.5"></div>
+                <div id="trTimeframeButtons" class="flex gap-1"></div>
+              </div>
+
+              <div id="trPriceChartContainer" class="w-full overflow-hidden rounded-xl bg-slate-950/50 border border-white/5 p-2">
+                <div class="h-[240px] sm:h-[270px] flex items-center justify-center text-slate-400 text-sm">Memuat data grafik...</div>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10 text-xs">
+                <div class="flex flex-wrap items-center gap-3 text-slate-400">
+                  <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 bg-cyan-400 inline-block"></span> Harga</span>
+                  <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 bg-purple-400 inline-block"></span> EMA 9</span>
+                  <span class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 bg-amber-400 inline-block"></span> EMA 21</span>
+                </div>
+                <div class="flex gap-2">
+                  <button type="button" id="trBuyBtn" class="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl transition">BUY $100</button>
+                  <button type="button" id="trSellBtn" class="px-4 py-2 bg-rose-500 hover:bg-rose-400 text-white font-bold rounded-xl transition">SELL $100</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Strategy, Risk Guard & Cost Model -->
+            <div class="glass-card rounded-2xl p-4 sm:p-5 grid grid-cols-1 md:grid-cols-12 gap-4">
+              <div class="md:col-span-5 space-y-2.5">
+                <div>
+                  <label for="trAiEngine" class="block text-xs font-medium text-slate-400 mb-1">Mesin AI Agent &amp; Screener</label>
+                  <select id="trAiEngine" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white focus:outline-none focus:border-violet-500">
+                    <option value="QUANT">Built-in Quant AI (EMA 9/21 + RSI 14)</option>
+                    <option value="GROQ">Groq LLM API (Live Reasoning)</option>
+                  </select>
+                </div>
+
+                <div id="trGroqKeyWrap" class="hidden">
+                  <label for="trGroqApiKey" class="block text-[11px] text-slate-400 mb-1">Groq API Key (disimpan lokal di browser ini saja)</label>
+                  <div class="relative">
+                    <input id="trGroqApiKey" type="password" autocomplete="off" placeholder="Masukkan Groq API Key (gsk_...)" class="w-full px-3 py-2 pr-9 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white focus:outline-none focus:border-violet-500" />
+                    <button type="button" id="trToggleGroqKeyBtn" aria-label="Tampilkan atau sembunyikan Groq API Key" class="absolute right-2.5 top-2 text-slate-400 hover:text-white">
+                      <i data-lucide="eye" class="w-4 h-4"></i>
+                    </button>
+                  </div>
+                </div>
+
+                <label for="trAutoPickScreener" class="flex items-start gap-2 text-xs text-slate-300 cursor-pointer pt-1">
+                  <input id="trAutoPickScreener" type="checkbox" class="mt-0.5 rounded accent-violet-500" />
+                  <span>Auto-Pick Top Gainer / Loser saat posisi kosong</span>
+                </label>
+              </div>
+
+              <div class="md:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label for="trOrderAmount" class="block text-[11px] text-slate-400 mb-1">Order ($)</label>
+                  <input id="trOrderAmount" type="number" min="10" step="any" value="100" class="w-full px-2.5 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white tabular-nums focus:outline-none focus:border-violet-500" />
+                </div>
+                <div>
+                  <label for="trLeverage" class="block text-[11px] text-slate-400 mb-1">Leverage (x)</label>
+                  <input id="trLeverage" type="number" min="1" max="20" step="1" value="1" class="w-full px-2.5 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white tabular-nums focus:outline-none focus:border-violet-500" />
+                </div>
+                <div>
+                  <label for="trStopLossPct" class="block text-[11px] text-slate-400 mb-1">Stop Loss (%)</label>
+                  <input id="trStopLossPct" type="number" min="0.1" step="0.1" value="1.5" class="w-full px-2.5 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white tabular-nums focus:outline-none focus:border-violet-500" />
+                </div>
+                <div>
+                  <label for="trTakeProfitPct" class="block text-[11px] text-slate-400 mb-1">Take Profit (%)</label>
+                  <input id="trTakeProfitPct" type="number" min="0.1" step="0.1" value="3.0" class="w-full px-2.5 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white tabular-nums focus:outline-none focus:border-violet-500" />
+                </div>
+                <div>
+                  <label for="trDailyLossLimit" class="block text-[11px] text-slate-400 mb-1">Max Loss/Hari</label>
+                  <input id="trDailyLossLimit" type="number" min="5" step="any" value="50" class="w-full px-2.5 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white tabular-nums focus:outline-none focus:border-violet-500" />
+                </div>
+                <div>
+                  <label for="trFeePct" class="block text-[11px] text-slate-400 mb-1">Fee (%)</label>
+                  <input id="trFeePct" type="number" min="0" step="0.01" value="0.1" class="w-full px-2.5 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white tabular-nums focus:outline-none focus:border-violet-500" />
+                </div>
+                <div>
+                  <label for="trSlippagePct" class="block text-[11px] text-slate-400 mb-1">Slippage (%)</label>
+                  <input id="trSlippagePct" type="number" min="0" step="0.01" value="0.05" class="w-full px-2.5 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white tabular-nums focus:outline-none focus:border-violet-500" />
+                </div>
+                <div>
+                  <label for="trFundingPct" class="block text-[11px] text-slate-400 mb-1">Funding (%)</label>
+                  <input id="trFundingPct" type="number" step="0.01" value="0" class="w-full px-2.5 py-2 rounded-xl bg-slate-950/70 border border-white/10 text-xs text-white tabular-nums focus:outline-none focus:border-violet-500" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Positions / Screener / History + AI Logs -->
+          <div class="space-y-4">
+            <div id="trPositionsColumn" class="glass-card rounded-2xl p-4 space-y-3">
+              <div id="trRightTabs" class="flex items-center gap-1"></div>
+              <div id="trRightPanelContent"></div>
+            </div>
+
+            <div id="trLogsColumn" class="glass-card rounded-2xl p-4 space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                  <i data-lucide="activity" class="w-4 h-4 text-cyan-400"></i> Log Aktivitas AI Agent
+                </h3>
+                <button type="button" id="trClearLogsBtn" class="text-[11px] text-slate-400 hover:text-white transition">Bersihkan</button>
+              </div>
+              <div id="trLogsList" class="space-y-2 max-h-72 overflow-y-auto custom-scroll pr-1 font-mono text-[11px]"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- TAB: GOALS & SKILLS -->
       <section id="tab-growth" class="tab-pane hidden space-y-6">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -788,26 +969,30 @@
   </div>
 
   <!-- Mobile Bottom Navigation -->
-  <nav class="lg:hidden fixed bottom-0 inset-x-0 z-30 glass-card border-x-0 border-b-0 px-2 py-2 flex items-center justify-around">
-    <button data-tab="overview" class="mobile-nav-item active flex flex-col items-center gap-0.5 px-2 py-1 text-[10px] font-medium text-slate-400">
+  <nav aria-label="Navigasi bawah" class="lg:hidden fixed bottom-0 inset-x-0 z-30 glass-card border-x-0 border-b-0 px-1 py-1.5 grid grid-cols-6 gap-0.5">
+    <button data-tab="overview" class="mobile-nav-item active flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 py-1 text-[10px] font-medium text-slate-400">
       <i data-lucide="layout-dashboard" class="w-5 h-5"></i>
-      <span>Home</span>
+      <span class="truncate max-w-full">Home</span>
     </button>
-    <button data-tab="finance" class="mobile-nav-item flex flex-col items-center gap-0.5 px-2 py-1 text-[10px] font-medium text-slate-400">
+    <button data-tab="finance" class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 py-1 text-[10px] font-medium text-slate-400">
       <i data-lucide="wallet" class="w-5 h-5"></i>
-      <span>Keuangan</span>
+      <span class="truncate max-w-full">Keuangan</span>
     </button>
-    <button data-tab="activities" class="mobile-nav-item flex flex-col items-center gap-0.5 px-2 py-1 text-[10px] font-medium text-slate-400">
+    <button data-tab="trading" class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 py-1 text-[10px] font-medium text-slate-400">
+      <i data-lucide="activity" class="w-5 h-5"></i>
+      <span class="truncate max-w-full">Trading</span>
+    </button>
+    <button data-tab="activities" class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 py-1 text-[10px] font-medium text-slate-400">
       <i data-lucide="check-square" class="w-5 h-5"></i>
-      <span>Kegiatan</span>
+      <span class="truncate max-w-full">Kegiatan</span>
     </button>
-    <button data-tab="portfolio" class="mobile-nav-item flex flex-col items-center gap-0.5 px-2 py-1 text-[10px] font-medium text-slate-400">
+    <button data-tab="portfolio" class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 py-1 text-[10px] font-medium text-slate-400">
       <i data-lucide="briefcase" class="w-5 h-5"></i>
-      <span>Portofolio</span>
+      <span class="truncate max-w-full">Portofolio</span>
     </button>
-    <button data-tab="growth" class="mobile-nav-item flex flex-col items-center gap-0.5 px-2 py-1 text-[10px] font-medium text-slate-400">
+    <button data-tab="growth" class="mobile-nav-item flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 py-1 text-[10px] font-medium text-slate-400">
       <i data-lucide="target" class="w-5 h-5"></i>
-      <span>Target</span>
+      <span class="truncate max-w-full">Target</span>
     </button>
   </nav>
 
@@ -1218,6 +1403,88 @@
     </div>
   </div>
 
+  <!-- Native Modal Dialog: Trading Exchange API & Python Bridge -->
+  <dialog id="modalTradingApi" closedby="any" aria-labelledby="tradingApiDialogTitle" class="glass-card rounded-2xl w-[calc(100%-2rem)] max-w-lg p-0 text-slate-100 border border-white/15 shadow-2xl">
+    <div class="p-5 space-y-4">
+      <div class="flex items-center justify-between gap-3">
+        <h1 id="tradingApiDialogTitle" class="text-base font-bold text-white">Connect API Dompet Exchange</h1>
+        <button type="button" id="trApiCloseBtn" aria-label="Tutup dialog" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div id="trApiTabs" class="flex gap-2"></div>
+
+      <!-- Bridge Code Tab Pane -->
+      <div id="trApiBridgePane" class="hidden space-y-3">
+        <div class="flex items-start justify-between gap-2">
+          <p class="text-xs text-slate-400 leading-relaxed">
+            Jalankan Flask Bridge di Termux/VPS agar Secret Key aman dan saldo <code class="text-cyan-300">/api/balance</code> tersinkron:
+          </p>
+          <button type="button" id="trCopyBridgeBtn" class="shrink-0 px-3 py-1.5 rounded-lg bg-violet-600/25 hover:bg-violet-600/40 border border-violet-500/35 text-violet-200 text-[11px] font-semibold transition">
+            Salin Kode
+          </button>
+        </div>
+        <pre id="trBridgeCodePre" class="bg-slate-950 border border-white/10 rounded-xl p-3 text-[11px] font-mono text-emerald-300 overflow-x-auto max-h-60 custom-scroll"></pre>
+      </div>
+
+      <!-- Binance / Bitget Form Pane -->
+      <div id="trApiExchangePane" class="space-y-3">
+        <div class="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5 text-[11px] text-amber-200 leading-relaxed">
+          Mode <strong>LIVE</strong> memakai saldo &amp; posisi asli dari Bridge (<code class="text-amber-100">/api/balance</code>). Mode <strong>PAPER</strong> memotong entry fee, exit fee, slippage &amp; funding secara lokal. API Key/Secret hanya disimpan di memori sesi ini (tidak dikirim ke cloud).
+        </div>
+
+        <div>
+          <label for="trExecMode" class="block text-xs text-slate-400 mb-1">Mode Eksekusi</label>
+          <select id="trExecMode" class="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500">
+            <option value="PAPER">Paper Trading (Simulasi + Fee Nyata)</option>
+            <option value="LIVE">Real Trading via Backend Bridge (Termux / Flask)</option>
+          </select>
+        </div>
+
+        <div id="trLiveBridgeFields" class="hidden space-y-2.5">
+          <div>
+            <label for="trBridgeUrl" class="block text-xs text-slate-400 mb-1">Bridge Server URL</label>
+            <input id="trBridgeUrl" type="url" placeholder="https://bridge-kamu.contoh.com atau http://localhost:5000" class="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500" />
+          </div>
+          <label for="trAutoSyncWallet" class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+            <input id="trAutoSyncWallet" type="checkbox" checked class="rounded accent-violet-500" />
+            <span>Auto-Sync Wallet &amp; Posisi tiap 10 detik</span>
+          </label>
+        </div>
+
+        <div>
+          <label id="trApiKeyLabel" for="trApiKeyInput" class="block text-xs text-slate-400 mb-1">Binance API Key</label>
+          <input id="trApiKeyInput" type="text" autocomplete="off" placeholder="Masukkan API Key..." class="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500" />
+        </div>
+
+        <div>
+          <label for="trApiSecretInput" class="block text-xs text-slate-400 mb-1">Secret Key</label>
+          <div class="relative">
+            <input id="trApiSecretInput" type="password" autocomplete="off" placeholder="Masukkan Secret Key..." class="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 pr-9 text-xs text-white focus:outline-none focus:border-violet-500" />
+            <button type="button" id="trToggleSecretBtn" aria-label="Tampilkan atau sembunyikan Secret Key" class="absolute right-2.5 top-2 text-slate-400 hover:text-white">
+              <i data-lucide="eye" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <div id="trBitgetPassWrap" class="hidden">
+          <label for="trBitgetPassInput" class="block text-xs text-slate-400 mb-1">Bitget Passphrase</label>
+          <input id="trBitgetPassInput" type="password" autocomplete="off" placeholder="Masukkan Passphrase Bitget..." class="w-full bg-slate-950 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500" />
+        </div>
+
+        <div class="flex gap-2 pt-2">
+          <button type="button" id="trConnectExchangeBtn" class="flex-1 py-2 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold rounded-xl text-xs transition">
+            Tes Koneksi &amp; Simpan
+          </button>
+          <button type="button" id="trDisconnectExchangeBtn" class="px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 rounded-xl text-xs font-semibold transition">
+            Putuskan
+          </button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
   <!-- Toast Container -->
   <div id="toastContainer" class="fixed top-4 right-4 z-[60] space-y-2 pointer-events-none"></div>
 
@@ -1228,6 +1495,7 @@
       finance: 'Keuangan',
       activities: 'Kegiatan & Kebiasaan',
       portfolio: 'Portofolio & Aset',
+      trading: 'Trading AI Agent',
       growth: 'Target & Skill',
       journal: 'Jurnal & Refleksi',
       settings: 'Pengaturan & Backup'
@@ -1256,6 +1524,33 @@
 
     function createId(prefix = 'id') {
       return prefix + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    }
+
+    function getDefaultTradingData() {
+      return {
+        balance: 1000,
+        positions: [],
+        tradeHistory: [],
+        selectedPair: {
+          symbol: 'SOLUSDT',
+          label: 'SOL/USDT',
+          base: 'SOL',
+          defaultPrice: 192.5,
+          precision: 2
+        },
+        timeframe: '5m',
+        aiEngine: 'QUANT',
+        orderAmountUsdt: 100,
+        leverage: 1,
+        stopLossPct: 1.5,
+        takeProfitPct: 3.0,
+        dailyLossLimitUsdt: 50,
+        feePct: 0.1,
+        slippagePct: 0.05,
+        fundingPct: 0.0,
+        autoPickScreener: false,
+        autoSyncWallet: true
+      };
     }
 
     function getSampleData() {
@@ -1385,7 +1680,8 @@
             next: 'Rapikan daftar tugas mingguan dan update stok.'
           }
         ],
-        pomodoroSessions: 0
+        pomodoroSessions: 0,
+        trading: getDefaultTradingData()
       };
     }
 
@@ -1420,7 +1716,8 @@
           'Belajar': 50
         },
         journal: [],
-        pomodoroSessions: 0
+        pomodoroSessions: 0,
+        trading: getDefaultTradingData()
       };
     }
 
@@ -1888,6 +2185,9 @@
 
       closeDrawer();
       renderAll();
+      if (window.LifeOSTrading && typeof window.LifeOSTrading.onTabChange === 'function') {
+        window.LifeOSTrading.onTabChange(tabId);
+      }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
@@ -1994,6 +2294,9 @@
       renderGrowth();
       renderJournal();
       renderSettings();
+      if (window.LifeOSTrading && typeof window.LifeOSTrading.syncFromHost === 'function') {
+        window.LifeOSTrading.syncFromHost();
+      }
       refreshIcons();
     }
 
@@ -3426,6 +3729,41 @@
       });
     }
 
+    // Host bridge for Trading AI module
+    window.LifeOSHost = {
+      getTradingState: () => state.trading || getDefaultTradingData(),
+      saveTradingState: (nextTrading) => {
+        state.trading = nextTrading;
+        saveState();
+      },
+      getUsdIdrRate: () => Number((fxState && fxState.ratesIdr && fxState.ratesIdr.USD) || FX_FALLBACK_IDR_PER_UNIT.USD || 18496.74),
+      formatIDR,
+      showToast,
+      escapeHtml,
+      refreshIcons,
+      openConfirm,
+      logTradingPnlToFinance: (trade) => {
+        if (!trade) return;
+        const net = Number(trade.netPnl) || 0;
+        switchTab('finance');
+        openTxModal();
+        setTxTypeUI(net >= 0 ? 'income' : 'expense');
+        const txDateEl = document.getElementById('txDate');
+        if (txDateEl && trade.date) txDateEl.value = trade.date;
+        const txCurEl = document.getElementById('txCurrency');
+        if (txCurEl) txCurEl.value = 'USD';
+        const txAmtEl = document.getElementById('txAmount');
+        if (txAmtEl) txAmtEl.value = Math.max(0.01, Math.abs(net)).toFixed(2);
+        const txCatEl = document.getElementById('txCategory');
+        if (txCatEl) txCatEl.value = 'Trading / Kripto';
+        const txNoteEl = document.getElementById('txNote');
+        if (txNoteEl) {
+          txNoteEl.value = `Trading ${trade.side || ''} ${trade.symbol || ''} (Net ${net >= 0 ? '+' : '-'}$${Math.abs(net).toFixed(2)})`.trim();
+        }
+        updateTxFxPreview();
+      }
+    };
+
     // Init
     window.addEventListener('DOMContentLoaded', () => {
       populateCurrencySelects();
@@ -3443,9 +3781,15 @@
       updateFxStatusUI();
       updateFxCalcUI();
       renderAll();
+      if (window.LifeOSTrading && typeof window.LifeOSTrading.init === 'function') {
+        window.LifeOSTrading.init();
+      }
       fetchLiveFxRates(false);
     });
   </script>
+
+  <!-- AI Trading Agent Pro Module -->
+  <script src="./trading-agent.js?v=1"></script>
 
   <!-- Firebase Cloud Auth & Per-User Firestore Sync (lifeos-db) -->
   <script type="module">
