@@ -271,11 +271,11 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
       selectedPair: sp,
       timeframe: TIMEFRAMES.includes(raw.timeframe) ? raw.timeframe : def.timeframe,
       aiEngine: raw.aiEngine === 'GROQ' ? 'GROQ' : 'QUANT',
-      orderAmountUsdt: Math.max(10, Number(raw.orderAmountUsdt) || def.orderAmountUsdt),
+      orderAmountUsdt: Math.max(1, Number(raw.orderAmountUsdt) || def.orderAmountUsdt),
       leverage: Math.min(20, Math.max(1, Number(raw.leverage) || def.leverage)),
       stopLossPct: Math.max(0.1, Number(raw.stopLossPct) || def.stopLossPct),
       takeProfitPct: Math.max(0.1, Number(raw.takeProfitPct) || def.takeProfitPct),
-      dailyLossLimitUsdt: Math.max(5, Number(raw.dailyLossLimitUsdt) || def.dailyLossLimitUsdt),
+      dailyLossLimitUsdt: Math.max(0.5, Number(raw.dailyLossLimitUsdt) || def.dailyLossLimitUsdt),
       feePct: Math.max(0, Number.isFinite(Number(raw.feePct)) ? Number(raw.feePct) : def.feePct),
       slippagePct: Math.max(0, Number.isFinite(Number(raw.slippagePct)) ? Number(raw.slippagePct) : def.slippagePct),
       fundingPct: Number.isFinite(Number(raw.fundingPct)) ? Number(raw.fundingPct) : def.fundingPct,
@@ -2287,9 +2287,9 @@ HOST=127.0.0.1 PORT=5000 python3 bridge_bitget.py
       });
     };
 
-    bindNumInput('trOrderAmount', 'orderAmountUsdt', (v) => Math.max(10, v), renderStats);
+    bindNumInput('trOrderAmount', 'orderAmountUsdt', (v) => Math.max(1, v), renderStats);
     bindNumInput('trLeverage', 'leverage', (v) => Math.min(20, Math.max(1, Math.round(v))), renderStats);
-    bindNumInput('trDailyLossLimit', 'dailyLossLimitUsdt', (v) => Math.max(5, v));
+    bindNumInput('trDailyLossLimit', 'dailyLossLimitUsdt', (v) => Math.max(0.5, v));
     bindNumInput('trStopLossPct', 'stopLossPct', (v) => Math.max(0.1, v));
     bindNumInput('trTakeProfitPct', 'takeProfitPct', (v) => Math.max(0.1, v));
     bindNumInput('trFeePct', 'feePct', (v) => Math.max(0, v), () => {
